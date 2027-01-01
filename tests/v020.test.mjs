@@ -188,13 +188,17 @@ test('CBZ pages sort naturally and ComicInfo metadata parses', async () => {
   }
 });
 
-test('database migration plan preserves old stores and adds v3 stores', () => {
+test('database migration plan preserves old stores and adds new stores', () => {
   assert.deepEqual(databaseMigrationPlan(0), [
-    'books', 'overlays', 'progress', 'blobs', 'settings', 'annotations', 'searchIndex',
+    'books', 'overlays', 'progress', 'blobs', 'settings', 'annotations',
+    'searchIndex', 'inbox', 'handles',
   ]);
-  assert.deepEqual(databaseMigrationPlan(1), ['settings', 'annotations', 'searchIndex']);
-  assert.deepEqual(databaseMigrationPlan(2), ['annotations', 'searchIndex']);
-  assert.deepEqual(databaseMigrationPlan(3), []);
+  assert.deepEqual(databaseMigrationPlan(1),
+    ['settings', 'annotations', 'searchIndex', 'inbox', 'handles']);
+  assert.deepEqual(databaseMigrationPlan(2),
+    ['annotations', 'searchIndex', 'inbox', 'handles']);
+  assert.deepEqual(databaseMigrationPlan(3), ['inbox', 'handles']);
+  assert.deepEqual(databaseMigrationPlan(4), []);
 });
 
 test('generalized progress record carries format and page', () => {

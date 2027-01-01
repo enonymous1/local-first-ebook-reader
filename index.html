@@ -7,10 +7,10 @@
 <meta name="description" content="Read your own DRM-free EPUB, PDF, and CBZ files in the browser. No account, no upload, no analytics. Books and reading state stay in browser storage on your device.">
 <meta name="theme-color" content="#faf6ee">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: about:; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; worker-src 'self'">
-<link rel="manifest" href="manifest.webmanifest?v=0.2.0">
-<link rel="icon" href="icons/icon-192.png?v=0.2.0" type="image/png">
-<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.2.0">
-<link rel="stylesheet" href="css/app.css?v=0.2.0">
+<link rel="manifest" href="manifest.webmanifest?v=0.3.0">
+<link rel="icon" href="icons/icon-192.png?v=0.3.0" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.3.0">
+<link rel="stylesheet" href="css/app.css?v=0.3.0">
 </head>
 <body>
 <header class="topbar">
@@ -44,6 +44,9 @@
       Import books
       <input id="file-input" type="file" accept=".epub,application/epub+zip,.pdf,application/pdf,.cbz,application/vnd.comicbook+zip" multiple hidden>
     </label>
+    <button id="folder-button" type="button" class="ghost-button">Import folder</button>
+    <input id="folder-input" type="file" webkitdirectory hidden>
+    <label class="group-toggle"><input id="group-folder" type="checkbox"> Group by folder</label>
     <input id="search-input" type="search" placeholder="Filter by title or author" aria-label="Filter by title or author">
     <label class="sort-label">Sort
       <select id="sort-select" aria-label="Sort library">
@@ -87,6 +90,7 @@
       <span id="toast-summary"></span>
       <button id="toast-dismiss" type="button" class="ghost-button" aria-label="Dismiss message">Dismiss</button>
     </div>
+    <div id="toast-actions" class="toast-actions"></div>
     <details id="toast-details-wrap" hidden>
       <summary>Details</summary>
       <ul id="toast-details"></ul>
@@ -101,6 +105,11 @@
     <p>Import a DRM-free EPUB, PDF, or CBZ to start. The file is copied into this browser's storage, nothing is uploaded, and clearing site data will remove it, so keep your originals.</p>
   </section>
 
+  <section id="saved-folders" class="saved-folders" aria-label="Saved folders" hidden>
+    <h2>Saved folders</h2>
+    <p class="panel-note">Folders you imported with read-in-place or rescan access. Rescanning only runs when you ask, and the browser may ask for permission again.</p>
+    <div id="saved-folder-list"></div>
+  </section>
   <section id="continue-section" class="continue-section" aria-label="Continue reading" hidden>
     <h2>Continue reading</h2>
     <div id="continue-row" class="continue-row"></div>
@@ -273,6 +282,24 @@
   </div>
 </main>
 
+<dialog id="folder-dialog">
+  <form method="dialog" class="dialog-card">
+    <h2 id="folder-dialog-title">Import folder</h2>
+    <div id="folder-dialog-body"></div>
+    <fieldset class="folder-mode">
+      <legend>How should these books be stored?</legend>
+      <label class="check-row"><input type="radio" name="folder-mode" value="copy" checked>
+        Copy into browser storage. Works offline everywhere, uses the space shown above.</label>
+      <label class="check-row" id="folder-inplace-row"><input type="radio" name="folder-mode" value="inplace">
+        Read in place from the folder. No copy, but the browser may ask for folder permission again, and moving the files breaks access until you rescan.</label>
+    </fieldset>
+    <div class="dialog-actions">
+      <button id="folder-import-confirm" type="button">Import</button>
+      <button value="close">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="storage-dialog">
   <form method="dialog" class="dialog-card">
     <h2>Storage health</h2>
@@ -386,10 +413,10 @@
 </div>
 
 <footer class="site-footer">
-  <span>Local-First Ebook Reader v0.2.0. EPUB, PDF, and CBZ, with portable notes and reading state.</span>
+  <span>Local-First Ebook Reader v0.3.0. EPUB, PDF, and CBZ, with portable notes and reading state. On Android, share a book file to the installed app to import it; desktop Chromium can open book files with the installed app.</span>
   <a href="https://github.com/enonymous1/local-first-ebook-reader" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
 </footer>
 
-<script type="module" src="js/app.js?v=0.2.0"></script>
+<script type="module" src="js/app.js?v=0.3.0"></script>
 </body>
 </html>

@@ -580,3 +580,18 @@ mark[data-color="orange"], .highlight-layer span[data-color="orange"] { backgrou
   .reader-tools .ghost-button { padding-left: 9px; padding-right: 9px; }
   #bookmark-button { display: none; }
 }
+
+/* v0.3: folder import, saved folders, toast actions, folder grouping */
+.group-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.toast-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.toast-actions:empty { margin-top: 0; }
+.folder-heading { grid-column: 1 / -1; margin: 18px 0 2px; font-size: 1.05rem; }
+.saved-folders { margin: 18px 0 4px; }
+.saved-folder { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 0; border-top: 1px solid var(--border); }
+.saved-folder span { font-weight: 600; margin-right: auto; }
+.folder-file-list { max-height: 220px; overflow: auto; padding-left: 20px;
+  scrollbar-width: thin; scrollbar-gutter: stable; }
+.folder-mode { border: 1px solid var(--border); border-radius: 10px; margin: 12px 0; }
+.folder-mode .check-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; }
+#folder-inplace-row[hidden] { display: none; }

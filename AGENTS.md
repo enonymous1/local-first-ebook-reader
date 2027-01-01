@@ -38,9 +38,17 @@ the /local-first-ebook-reader/ subpath; guard tests enforce this.
 - State export excludes book bytes. JSON import merges by annotation id
   and progress timestamp, reports added, updated, skipped, and conflicts,
   and existing hand-typed overlay values win conflicts.
-- Database is v3. Migrations add stores and preserve existing records;
-  v0.1.1 libraries must upgrade with books, overlay, progress, and
-  settings intact.
+- Database is v4 (v4 adds share-target inbox and stored handles).
+  Migrations add stores and preserve existing records; older libraries
+  must upgrade with books, overlay, progress, and settings intact.
+- Platform integration: manifest share_target POST is intercepted by the
+  service worker, files stash in the IndexedDB inbox (never Cache
+  Storage), app imports on load. Desktop file_handlers plus launchQueue
+  import through the same pipeline. No Android Open-with promise anywhere;
+  share target is the Android path. Directory handles are Chromium-only;
+  read-in-place is an explicit user choice with sizes shown, rescan is
+  on demand only, never silent copy or silent rescan. Firefox/Safari
+  folder import copies and is labeled as a copy.
 - No analytics, no third-party requests at runtime. Vendor everything.
 - Cache-busting: every shipped first-party JS/CSS/icon/manifest reference
   carries `?v=<version>`, including module imports and the service worker
@@ -57,12 +65,12 @@ the /local-first-ebook-reader/ subpath; guard tests enforce this.
 - Reader settings are per book over a global default; invalid fields fall
   back cleanly. Sepia is a reader page theme only; the app theme stays
   Light/Dark/Auto.
-- Honest scope in copy: v0.2 reads DRM-free EPUB, PDF, and CBZ. Scanned
+- Honest scope in copy: v0.3 reads DRM-free EPUB, PDF, and CBZ. Scanned
   PDF pages with no text layer disable search, selection, and highlight
-  with a visible label. Do not claim Android share target, file handlers,
-  screen-off TTS, Safari/Firefox parity, or real-device install behavior
-  until device-verified; label unverified claims.
-- Milestones: v0.2 PDF/CBZ, search, annotations, export/import, Tier 2
-  library and panel UI. v0.3 share target, file handlers, directory
-  handles, duplicate and repair UI. v0.4 hardening. One combined commit
-  per milestone.
+  with a visible label. Share target, file handlers, and directory
+  handles are implemented and headless-verified; do not claim real-device
+  share sheet, Open-with registration, directory permission persistence,
+  screen-off TTS, or Safari/Firefox parity until device-verified.
+- Milestones: v0.3 share target, file handlers, directory handles,
+  duplicate and repair UI. v0.4 hardening. One combined commit per
+  milestone.

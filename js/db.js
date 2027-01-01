@@ -3,7 +3,7 @@
 // the storage health panel says which backend is in use.
 
 const DB_NAME = 'local-first-ebook-reader';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let dbPromise = null;
 
@@ -32,6 +32,14 @@ function openDb() {
           const annotations = db.createObjectStore('annotations', { keyPath: 'id' });
           annotations.createIndex('book', 'book', { unique: false });
           db.createObjectStore('searchIndex', { keyPath: 'book' });
+        }
+        // v4 adds the share-target inbox (files stashed by the service
+        // worker until the app imports them) and stored file/directory
+        // handles for read-in-place books and folder rescans. Existing
+        // records are untouched.
+        if (event.oldVersion < 4) {
+          db.createObjectStore('inbox', { keyPath: 'id', autoIncrement: true });
+          db.createObjectStore('handles', { keyPath: 'key' });
         }
       };
       request.onsuccess = () => resolve(request.result);
@@ -105,6 +113,13 @@ export const records = {
   getSearchIndex: (book) => tx('searchIndex', 'readonly', (s) => s.get(book)),
   putSearchIndex: (record) => tx('searchIndex', 'readwrite', (s) => s.put(record)),
   deleteSearchIndex: (book) => tx('searchIndex', 'readwrite', (s) => s.delete(book)),
+  allInbox: () => tx('inbox', 'readonly', (s) => s.getAll()),
+  deleteInbox: (id) => tx('inbox', 'readwrite', (s) => s.delete(id)),
+  putHandle: (key, handle, meta = {}) =>
+    tx('handles', 'readwrite', (s) => s.put({ key, handle, ...meta })),
+  getHandle: (key) => tx('handles', 'readonly', (s) => s.get(key)),
+  deleteHandle: (key) => tx('handles', 'readwrite', (s) => s.delete(key)),
+  allHandles: () => tx('handles', 'readonly', (s) => s.getAll()),
   replaceState: async (state) => {
     await txMany(
       ['annotations', 'progress', 'overlays', 'settings'],
@@ -149,6 +164,19 @@ export const byteStore = {
   },
 
   async get(key) {
+    // Read-in-place books keep no copy: bytes come from the stored file
+    // handle. Permission may need a user gesture; callers surface that.
+    if (key.startsWith('books/')) {
+      const row = await records.getHandle(key.slice('books/'.length)).catch(() => null);
+      if (row && row.handle && row.kind === 'file') {
+        const permission = await row.handle.queryPermission?.({ mode: 'read' }).catch(() => 'denied');
+        if (permission === 'granted') {
+          const file = await row.handle.getFile();
+          return new Uint8Array(await file.arrayBuffer());
+        }
+        return null;
+      }
+    }
     if (opfsAvailable()) {
       const [dir, file] = key.split('/');
       try {
@@ -164,6 +192,11 @@ export const byteStore = {
   },
 
   async remove(key) {
+    // Removing a read-in-place book drops the handle record only; the
+    // original file on disk is never touched.
+    if (key.startsWith('books/')) {
+      await records.deleteHandle(key.slice('books/'.length)).catch(() => {});
+    }
     if (opfsAvailable()) {
       const [dir, file] = key.split('/');
       try {

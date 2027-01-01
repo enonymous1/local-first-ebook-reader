@@ -178,12 +178,13 @@ test('placeholder cover is deterministic and typesets title and author', () => {
   assert.equal(placeholderCover('', '').title, 'Untitled');
 });
 
-test('import toast: clean run auto-dismisses, refusals and errors stick', () => {
+test('import toast: clean run auto-dismisses, duplicates, refusals, and errors stick', () => {
   const clean = importToastModel([
     { kind: 'imported', message: 'a.epub: imported' },
     { kind: 'duplicate', message: 'b.epub: already in library' },
   ]);
-  assert.equal(clean.sticky, false);
+  // v0.3: duplicates stick so the Open action stays reachable.
+  assert.equal(clean.sticky, true);
   assert.match(clean.summary, /1 imported, 1 already in library/);
   assert.equal(clean.details.length, 2);
 

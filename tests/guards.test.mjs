@@ -27,15 +27,15 @@ test('no em dashes anywhere in shipped text', () => {
 test('every shipped JS/CSS asset reference carries the version query', () => {
   const html = read('index.html');
   for (const match of html.matchAll(/(?:src|href)="((?:js|css|icons)\/[^"]+)"/g)) {
-    assert.match(match[1], /\?v=0\.2\.0$/, `unversioned asset in index.html: ${match[1]}`);
+    assert.match(match[1], /\?v=0\.3\.0$/, `unversioned asset in index.html: ${match[1]}`);
   }
   const app = read('js/app.js');
   for (const match of app.matchAll(/from '(\.\/[^']+)'/g)) {
-    assert.match(match[1], /\?v=0\.2\.0$/, `unversioned import in app.js: ${match[1]}`);
+    assert.match(match[1], /\?v=0\.3\.0$/, `unversioned import in app.js: ${match[1]}`);
   }
   const sw = read('sw.js');
-  assert.match(sw, /const VERSION = '0\.2\.0'/);
-  for (const asset of ['css/app.css', 'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/theme.js']) {
+  assert.match(sw, /const VERSION = '0\.3\.0'/);
+  for (const asset of ['css/app.css', 'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/theme.js', 'js/platform.js']) {
     assert.ok(sw.includes(asset), `service worker shell misses ${asset}`);
   }
 });
@@ -54,7 +54,7 @@ test('strict CSP present, no analytics, no third-party origins in shell', () => 
   assert.match(html, /default-src 'self'/);
   assert.match(html, /object-src 'none'/);
   assert.match(html, /connect-src 'self'/);
-  const shell = ['index.html', 'js/app.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/model.js', 'js/theme.js', 'sw.js']
+  const shell = ['index.html', 'js/app.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/model.js', 'js/theme.js', 'js/platform.js', 'sw.js']
     .map(read).join('\n');
   for (const banned of ['google-analytics', 'googletagmanager', 'posthog', 'plausible', 'cloudflareinsights']) {
     assert.ok(!shell.toLowerCase().includes(banned), `analytics marker found: ${banned}`);
@@ -78,19 +78,20 @@ test('manifest is installable shaped and honest about scope', () => {
   assert.equal(manifest.display, 'standalone');
   assert.ok(manifest.icons.some((i) => i.sizes === '512x512'));
   assert.ok(manifest.icons.some((i) => i.sizes === '192x192'));
-  // v0.2 still declares no share target or file handlers; those land in v0.3.
-  assert.equal(manifest.share_target, undefined);
-  assert.equal(manifest.file_handlers, undefined);
+  // v0.3 declares share target and file handlers; shape is covered in
+  // tests/v030.test.mjs.
+  assert.ok(manifest.share_target);
+  assert.ok(manifest.file_handlers);
 });
 
 test('version agrees across package, model, and service worker', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.version, '0.2.0');
-  assert.match(read('js/model.js'), /APP_VERSION = '0\.2\.0'/);
-  assert.match(read('index.html'), /v0\.2\.0/);
+  assert.equal(pkg.version, '0.3.0');
+  assert.match(read('js/model.js'), /APP_VERSION = '0\.3\.0'/);
+  assert.match(read('index.html'), /v0\.3\.0/);
 });
 
-test('v0.2.0 polish guards: focus rings, touch targets, immersive reader', () => {
+test('v0.1.1 polish guards: focus rings, touch targets, immersive reader', () => {
   const css = read('css/app.css');
   assert.match(css, /:focus-visible/);
   assert.match(css, /prefers-reduced-motion/);
@@ -127,7 +128,7 @@ test('v0.2 guards: PDF.js vendored, CSP documented, panel and state UI present',
   assert.match(html, /id="shortcuts-dialog"/);
   const pdf = read('js/pdf.js');
   assert.match(pdf, /vendor\/pdfjs-6\.5\.438/);
-  assert.match(pdf, /pdf\.worker\.min\.mjs\?v=0\.2\.0/);
+  assert.match(pdf, /pdf\.worker\.min\.mjs\?v=0\.3\.0/);
   assert.match(pdf, /enableXfa: false/);
   assert.match(pdf, /isEvalSupported: false/);
   const manifest = JSON.parse(read('vendor/pdfjs-6.5.438/assets.json'));
@@ -145,7 +146,7 @@ test('subpath safe: no root-absolute asset paths in shipped shell', () => {
   // reference must be relative. Root-absolute paths would 404 there.
   const shell = ['index.html', 'css/app.css', 'sw.js', 'manifest.webmanifest',
     'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js',
-    'js/db.js', 'js/theme.js'];
+    'js/db.js', 'js/theme.js', 'js/platform.js'];
   for (const rel of shell) {
     const text = read(rel);
     assert.doesNotMatch(text, /(?:src|href)="\/(?!\/)/, `root-absolute ref in ${rel}`);

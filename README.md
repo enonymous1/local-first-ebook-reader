@@ -7,7 +7,7 @@ already own. No account, no upload, no analytics, no third-party requests.
 Books are copied into browser storage on your device, identified by SHA-256
 content hash, so renaming a file never loses your place, notes, or edits.
 
-Version 0.2.0. EPUB is reflowable or fixed layout page by page. PDF uses
+Version 0.3.0. EPUB is reflowable or fixed layout page by page. PDF uses
 vendored PDF.js with outline, thumbnails, zoom, text selection, search, and
 highlights where a text layer exists. Scanned PDFs are labeled as having no
 text layer, with search, selection, and highlighting honestly unavailable on
@@ -16,7 +16,13 @@ wide screens.
 
 ## What it does
 
-- Import EPUB, PDF, and CBZ files by multi-file picker or drag and drop.
+- Import EPUB, PDF, and CBZ files by multi-file picker, drag and drop,
+  folder import, Android share sheet into the installed app, or desktop
+  Open-with where the browser supports file handlers. Folder import in
+  Chromium offers copy into browser storage or read in place from the
+  folder, chosen explicitly with sizes shown; other browsers get a folder
+  picker that always copies and says so. Saved folders rescan only on
+  demand, never silently.
   Per-file progress is shown, storage is checked before an import that would
   fail, and results arrive as a dismissible toast with per-file details.
   Unsupported formats, including CBR, get an honest refusal.
@@ -63,21 +69,34 @@ wide screens.
 
 ## Screenshots
 
-Seeded with the generated test corpus, headless Chromium, v0.2.0.
+Seeded with the generated test corpus, headless Chromium, v0.3.0.
 
-| Library with continue reading, light | Library with continue reading, dark |
+| Library, light | Library, dark |
 | --- | --- |
-| ![Library in light theme](docs/screenshots/library-continue-v020.png) | ![Library in dark theme](docs/screenshots/library-dark-desktop-v020.png) |
-| PDF reader with highlight | CBZ two-page spread |
-| ![PDF reader](docs/screenshots/pdf-reader-v020.png) | ![CBZ reader](docs/screenshots/cbz-reader-v020.png) |
+| ![Library in light theme](docs/screenshots/library-light-desktop-v030.png) | ![Library in dark theme](docs/screenshots/library-dark-desktop-v030.png) |
+| Folder import choice | Annotation repair |
+| ![Folder import dialog](docs/screenshots/folder-import-v030.png) | ![Repair panel](docs/screenshots/repair-panel-v030.png) |
 | Library, mobile | Reader, mobile |
-| ![Library on a mobile viewport](docs/screenshots/library-light-mobile-v020.png) | ![Reader on a mobile viewport](docs/screenshots/reader-light-mobile-v020.png) |
+| ![Library on a mobile viewport](docs/screenshots/library-light-mobile-v030.png) | ![Reader on a mobile viewport](docs/screenshots/reader-light-mobile-v030.png) |
 
-More states: [full library grid](docs/screenshots/library-light-desktop-v020.png),
-[search panel](docs/screenshots/search-panel-v020.png),
-[highlights panel](docs/screenshots/highlights-panel-v020.png),
-[export dialog](docs/screenshots/export-dialog-v020.png),
-[reader in dark theme](docs/screenshots/reader-dark-desktop-v020.png).
+More states: [duplicate import report with Open action](docs/screenshots/duplicate-toast-v030.png).
+
+## Platform integration, exactly
+
+- Android (Chrome, installed app): share an EPUB, PDF, or CBZ file to
+  Local-First Ebook Reader from another app and it imports through the
+  same hash-identity pipeline. There is no Android Open-with registration;
+  the share sheet is the Android path.
+- Desktop Chromium (installed app): EPUB, PDF, and CBZ files can be opened
+  with the app from the file manager (manifest file handlers plus
+  launchQueue). Other desktop browsers use Import or drag and drop.
+- Directory handles and read-in-place books: Chromium only, where File
+  System Access exists. Firefox and Safari import folders by copying into
+  browser storage.
+- Real-device share sheet, Open-with registration, and directory
+  permission persistence are not yet device-verified; the flows above are
+  verified in headless Chromium with simulated share POSTs, launch
+  parameters, and directory handles.
 
 ## Storage and custody, plainly
 
@@ -125,10 +144,7 @@ is required for OPFS, service workers, and installability.
 ## Deployment
 
 GitHub Pages serves the repo root as-is; there is no build step. The
-Deploy workflow validates with the full gate, then publishes. Live site:
-https://enonymous1.github.io/local-first-ebook-reader/ (goes live once
-Pages is enabled with Source: GitHub Actions and the workflow has run;
-until then that URL returns 404). Workflow details:
+Deploy workflow validates with the full gate, then publishes. Live site: https://enonymous1.github.io/local-first-ebook-reader/ Workflow details:
 [docs/workflows.md](docs/workflows.md).
 
 ## Develop
@@ -142,7 +158,9 @@ npm run gate   # syntax check plus the full Node test suite
 
 Tests cover hash identity, import dedupe, metadata overlay preservation,
 progress and annotation record shapes, state export and merge conflicts,
-search sections, library sort and filters, storage warnings, CBZ page order
+search sections, library sort and filters, storage warnings, share target
+and file handler shapes, directory import planning, update version logic,
+repair re-anchoring, CBZ page order
 and ComicInfo parsing, database migration planning, EPUB parsing against a
 generated corpus fixture, hostile-HTML sanitizing, and guard tests for em
 dashes, cache-busting, external links, CSP, sandbox, manifest shape, and
@@ -150,8 +168,6 @@ vendored PDF.js assets.
 
 ## Roadmap
 
-- v0.3: Android share target, desktop file handlers, directory handles
-  where File System Access exists, duplicate and repair UI.
 - v0.4: hardening, hostile corpus, accessibility pass, screenshot set.
 
 Sync and OPDS are post-MVP. Accounts, bookstore, DRM, recommendations, and

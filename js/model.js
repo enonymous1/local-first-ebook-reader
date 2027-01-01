@@ -1,7 +1,7 @@
 // Pure model logic: identity, import decisions, metadata overlay, progress.
 // No DOM, no storage. Unit tested in tests/model.test.mjs.
 
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.3.0';
 
 export async function sha256Hex(buffer) {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer);
@@ -238,8 +238,13 @@ export function importToastModel(results) {
   if (errors) parts.push(`${errors} failed`);
   return {
     summary: parts.length ? `Import finished: ${parts.join(', ')}.` : 'Nothing to import.',
-    sticky: refused > 0 || errors > 0,
+    sticky: refused > 0 || errors > 0 || duplicates > 0,
     details: list.map((r) => r.message),
+    // Duplicates carry an Open action so the report can take the reader
+    // straight to the existing copy instead of only naming it.
+    actions: list
+      .filter((r) => r.kind === 'duplicate' && r.sha256)
+      .map((r) => ({ label: `Open "${r.title || 'existing book'}"`, sha256: r.sha256 })),
   };
 }
 
@@ -593,5 +598,52 @@ export function databaseMigrationPlan(oldVersion) {
   if (oldVersion < 1) stores.push('books', 'overlays', 'progress', 'blobs');
   if (oldVersion < 2) stores.push('settings');
   if (oldVersion < 3) stores.push('annotations', 'searchIndex');
+  if (oldVersion < 4) stores.push('inbox', 'handles');
   return stores;
+}
+
+// ---------- Repair re-anchor (v0.3) ----------
+// Find a quote in the search sections. Exact normalized match first, then
+// a prefix-context match, so a highlight whose anchor drifted (different
+// edition, moved chapter) can be re-anchored by its own words. Returns
+// null when the words are not in this copy; the annotation stays in the
+// repair list, never silently moved or dropped.
+export function findQuoteAnchor(sections, annotation) {
+  const quote = normalizeSearchText(annotation?.quote).toLowerCase();
+  if (!quote || !Array.isArray(sections) || !sections.length) return null;
+  const prefix = normalizeSearchText(annotation?.prefix).toLowerCase();
+  const suffix = normalizeSearchText(annotation?.suffix).toLowerCase();
+  let fallback = null;
+  for (const [index, section] of sections.entries()) {
+    const text = normalizeSearchText(section.text).toLowerCase();
+    const at = text.indexOf(quote);
+    if (at < 0) continue;
+    const candidate = {
+      spineIndex: section.spineIndex ?? index,
+      page: section.page ?? (section.spineIndex ?? index) + 1,
+      href: section.href || '',
+      chapter: section.label || '',
+      fraction: text.length ? at / text.length : 0,
+      progression: sections.length ? ((section.spineIndex ?? index) + (text.length ? at / text.length : 0)) / sections.length : 0,
+    };
+    const before = text.slice(Math.max(0, at - 64), at);
+    const after = text.slice(at + quote.length, at + quote.length + 64);
+    const contextMatches = (!prefix || before.endsWith(prefix.slice(-32))) &&
+      (!suffix || after.startsWith(suffix.slice(0, 32)));
+    if (contextMatches) return candidate;
+    if (!fallback) fallback = candidate;
+  }
+  return fallback;
+}
+
+export function annotationNeedsRepair(annotation, sections, unitTotal) {
+  if (!annotation) return false;
+  if (annotation.kind === 'bookmark') {
+    return annotation.anchor.spineIndex >= Math.max(1, unitTotal || 1);
+  }
+  if (!annotation.quote || !Array.isArray(sections) || !sections.length) return false;
+  const quote = normalizeSearchText(annotation.quote).toLowerCase();
+  const anchored = sections[annotation.anchor.spineIndex];
+  if (!anchored) return true;
+  return !normalizeSearchText(anchored.text).toLowerCase().includes(quote);
 }

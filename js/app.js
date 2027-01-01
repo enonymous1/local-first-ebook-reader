@@ -26,12 +26,21 @@ import {
   exportState,
   annotationsMarkdown,
   mergeImportedState,
-} from './model.js?v=0.2.0';
-import { EpubBook } from './epub.js?v=0.2.0';
-import { CbzBook } from './formats.js?v=0.2.0';
-import { PdfBook } from './pdf.js?v=0.2.0';
-import { records, byteStore, storageHealth, requestPersistence } from './db.js?v=0.2.0';
-import { storedMode, applyTheme, setMode, watchSystemTheme } from './theme.js?v=0.2.0';
+  findQuoteAnchor,
+  annotationNeedsRepair,
+} from './model.js?v=0.3.0';
+import {
+  planDirectoryImport,
+  sourceFolderFor,
+  groupBooksByFolder,
+  filesFromLaunchParams,
+  shouldOfferUpdate,
+} from './platform.js?v=0.3.0';
+import { EpubBook } from './epub.js?v=0.3.0';
+import { CbzBook } from './formats.js?v=0.3.0';
+import { PdfBook } from './pdf.js?v=0.3.0';
+import { records, byteStore, storageHealth, requestPersistence } from './db.js?v=0.3.0';
+import { storedMode, applyTheme, setMode, watchSystemTheme } from './theme.js?v=0.3.0';
 
 const $ = (id) => document.getElementById(id);
 const nowIso = () => new Date().toISOString();
@@ -54,6 +63,15 @@ function showToast(model) {
     const li = document.createElement('li');
     li.textContent = line;
     list.append(li);
+  }
+  const actionsBox = $('toast-actions');
+  actionsBox.innerHTML = '';
+  for (const action of model.actions || []) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = action.label;
+    button.addEventListener('click', () => { toast.hidden = true; openBook(action.sha256); });
+    actionsBox.append(button);
   }
   wrap.hidden = !(model.details && model.details.length);
   wrap.open = false;
@@ -171,11 +189,26 @@ async function renderLibrary() {
     if (renderToken !== libraryRenderToken) return;
     continueRow.append(card);
   }
-  for (const row of visible) {
-    const card = await bookCard(row.record);
-    if (renderToken !== libraryRenderToken) return;
-    grid.append(card);
+  if ($('group-folder').checked) {
+    for (const group of groupBooksByFolder(visible)) {
+      const heading = document.createElement('h2');
+      heading.className = 'folder-heading';
+      heading.textContent = `${group.folder} (${group.items.length})`;
+      grid.append(heading);
+      for (const row of group.items) {
+        const card = await bookCard(row.record);
+        if (renderToken !== libraryRenderToken) return;
+        grid.append(card);
+      }
+    }
+  } else {
+    for (const row of visible) {
+      const card = await bookCard(row.record);
+      if (renderToken !== libraryRenderToken) return;
+      grid.append(card);
+    }
   }
+  await renderSavedFolders();
 }
 
 async function bookCard(record, compact = false) {
@@ -347,11 +380,12 @@ async function inspectImport(kind, buffer) {
   }
 }
 
-async function importFiles(fileList) {
+async function importFiles(fileList, options = {}) {
   const files = [...fileList];
+  const mode = options.mode === 'inplace' ? 'inplace' : 'copy';
   if (!files.length) return;
   const report = [];
-  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  const totalBytes = mode === 'inplace' ? 0 : files.reduce((sum, file) => sum + file.size, 0);
   const warning = storageImportWarning(totalBytes, await storageHealth().catch(() => null));
   if (warning.level === 'blocked') {
     showToast({
@@ -380,15 +414,20 @@ async function importFiles(fileList) {
       const existing = await records.getBook(sha256);
       if (importDecision(existing, sha256) === 'duplicate') {
         const meta = displayMetadata(existing, library.overlays.get(sha256));
-        report.push({ kind: 'duplicate', message: `${file.name}: already in library as "${meta.title}", nothing changed.` });
+        report.push({ kind: 'duplicate', sha256, title: meta.title, message: `${file.name}: already in library as "${meta.title}", nothing changed.` });
         continue;
       }
       const inspected = await inspectImport(kind, buffer);
-      await byteStore.put(
-        `books/${sha256}`,
-        new Uint8Array(buffer),
-        kind === 'pdf' ? 'application/pdf' : kind === 'cbz' ? 'application/vnd.comicbook+zip' : 'application/epub+zip',
-      );
+      const handle = options.handles?.get(file.name) || null;
+      if (mode === 'inplace' && handle) {
+        await records.putHandle(sha256, handle, { kind: 'file', name: file.name });
+      } else {
+        await byteStore.put(
+          `books/${sha256}`,
+          new Uint8Array(buffer),
+          kind === 'pdf' ? 'application/pdf' : kind === 'cbz' ? 'application/vnd.comicbook+zip' : 'application/epub+zip',
+        );
+      }
       if (inspected.cover) {
         await byteStore.put(`covers/${sha256}`, inspected.cover.bytes, inspected.cover.mediaType);
       }
@@ -408,6 +447,8 @@ async function importFiles(fileList) {
         hasText: inspected.hasText,
         hasCover: Boolean(inspected.cover),
         coverMediaType: inspected.cover ? inspected.cover.mediaType : '',
+        sourceFolder: options.sourceFolder || sourceFolderFor(file.webkitRelativePath) || '',
+        storage: mode === 'inplace' && handle ? 'in-place' : 'browser',
         addedAt: nowIso(),
       };
       await records.putBook(record);
@@ -415,8 +456,11 @@ async function importFiles(fileList) {
       const textNote = kind === 'pdf' && !inspected.hasText
         ? ' No text layer was found in the sampled pages, so search and highlighting may be unavailable.'
         : '';
+      const storedNote = mode === 'inplace' && handle
+        ? 'read in place from its folder, no copy made'
+        : `copied into browser storage (${formatBytes(file.size)})`;
       report.push({ kind: 'imported', message:
-        `${file.name}: imported as "${meta.title}", copied into browser storage (${formatBytes(file.size)}).${textNote}` });
+        `${file.name}: imported as "${meta.title}", ${storedNote}.${textNote}` });
     } catch (error) {
       report.push({ kind: 'error', message: `${file.name}: could not import (${error.message}).` });
     }
@@ -432,6 +476,180 @@ $('file-input').addEventListener('change', (event) => {
   importFiles(event.target.files);
   event.target.value = '';
 });
+
+// ---------- Folder import (v0.3) ----------
+// Chromium: showDirectoryPicker with stored handle, copy or read-in-place
+// chosen explicitly with sizes shown. Elsewhere: webkitdirectory folder
+// input, always a copy into browser storage and labeled as such. Nothing
+// is copied or rescanned silently.
+let pendingFolder = null;
+
+async function collectDirectoryEntries(dirHandle, prefix = '') {
+  const entries = [];
+  for await (const handle of dirHandle.values()) {
+    const path = prefix ? `${prefix}/${handle.name}` : handle.name;
+    if (handle.kind === 'directory') {
+      entries.push(...await collectDirectoryEntries(handle, path));
+    } else {
+      const file = await handle.getFile().catch(() => null);
+      entries.push({
+        name: handle.name, path, kind: 'file',
+        size: file ? file.size : 0, handle, file,
+      });
+    }
+  }
+  return entries;
+}
+
+function openFolderDialog({ folderName, plan, canInPlace, onConfirm }) {
+  pendingFolder = onConfirm;
+  $('folder-dialog-title').textContent = `Import folder: ${folderName}`;
+  $('folder-dialog-body').innerHTML = '';
+  const summary = document.createElement('p');
+  summary.textContent = plan.count
+    ? `${plan.count} supported book file${plan.count === 1 ? '' : 's'} (${formatBytes(plan.totalBytes)})` +
+      (plan.skipped ? `, ${plan.skipped} other file${plan.skipped === 1 ? '' : 's'} skipped.` : '.') +
+      ' Duplicates already in the library are reported and left unchanged.'
+    : 'No EPUB, PDF, or CBZ files were found in this folder.';
+  $('folder-dialog-body').append(summary);
+  const list = document.createElement('ul');
+  list.className = 'folder-file-list';
+  for (const entry of plan.files.slice(0, 50)) {
+    const li = document.createElement('li');
+    li.textContent = `${entry.path} (${formatBytes(entry.size)})`;
+    list.append(li);
+  }
+  if (plan.files.length > 50) {
+    const li = document.createElement('li');
+    li.textContent = `...and ${plan.files.length - 50} more`;
+    list.append(li);
+  }
+  $('folder-dialog-body').append(list);
+  $('folder-inplace-row').hidden = !canInPlace;
+  document.querySelector('input[name="folder-mode"][value="copy"]').checked = true;
+  $('folder-import-confirm').disabled = !plan.count;
+  $('folder-dialog').showModal();
+}
+
+$('folder-import-confirm').addEventListener('click', async () => {
+  const mode = document.querySelector('input[name="folder-mode"]:checked')?.value || 'copy';
+  $('folder-dialog').close();
+  if (pendingFolder) await pendingFolder(mode);
+  pendingFolder = null;
+});
+
+async function importFromDirectoryHandle(dirHandle) {
+  const entries = await collectDirectoryEntries(dirHandle);
+  const plan = planDirectoryImport(entries);
+  openFolderDialog({
+    folderName: dirHandle.name,
+    plan,
+    canInPlace: true,
+    onConfirm: async (mode) => {
+      await records.putHandle(`dir:${dirHandle.name}`, dirHandle,
+        { kind: 'directory', name: dirHandle.name });
+      const handles = new Map(plan.files.map((entry) => [entry.name, entry.handle]));
+      await importFiles(plan.files.map((entry) => entry.file).filter(Boolean), {
+        sourceFolder: dirHandle.name, mode, handles,
+      });
+    },
+  });
+}
+
+$('folder-button').addEventListener('click', async () => {
+  if (typeof window.showDirectoryPicker === 'function') {
+    try {
+      const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+      await importFromDirectoryHandle(dirHandle);
+    } catch (error) {
+      if (error.name !== 'AbortError') {
+        showNotice(`Folder import failed: ${error.message}`);
+      }
+    }
+    return;
+  }
+  // Firefox and Safari have no directory handles: folder input fallback,
+  // always copied into browser storage, and the dialog says so.
+  $('folder-input').click();
+});
+
+$('folder-input').addEventListener('change', (event) => {
+  const files = [...event.target.files];
+  event.target.value = '';
+  if (!files.length) return;
+  const entries = files.map((file) => ({
+    name: file.name, path: file.webkitRelativePath || file.name,
+    kind: 'file', size: file.size, file,
+  }));
+  const plan = planDirectoryImport(entries);
+  const folderName = sourceFolderFor(entries[0]?.path) || 'Selected folder';
+  openFolderDialog({
+    folderName,
+    plan,
+    canInPlace: false,
+    onConfirm: async () => {
+      await importFiles(plan.files.map((entry) => entry.file), {
+        sourceFolder: folderName, mode: 'copy',
+      });
+    },
+  });
+});
+
+async function renderSavedFolders() {
+  const section = $('saved-folders');
+  const list = $('saved-folder-list');
+  const rows = await records.allHandles().catch(() => []);
+  const folders = rows.filter((row) => row.kind === 'directory');
+  section.hidden = !folders.length;
+  list.innerHTML = '';
+  for (const row of folders) {
+    const item = document.createElement('div');
+    item.className = 'saved-folder';
+    const label = document.createElement('span');
+    label.textContent = row.name;
+    const rescan = document.createElement('button');
+    rescan.type = 'button';
+    rescan.textContent = 'Rescan';
+    rescan.addEventListener('click', async () => {
+      const permission = await row.handle.requestPermission?.({ mode: 'read' })
+        .catch(() => 'denied');
+      if (permission !== 'granted') {
+        showNotice(`Permission to read "${row.name}" was not granted, so nothing was rescanned.`);
+        return;
+      }
+      await importFromDirectoryHandle(row.handle);
+    });
+    const forget = document.createElement('button');
+    forget.type = 'button';
+    forget.className = 'ghost-button';
+    forget.textContent = 'Forget folder';
+    forget.addEventListener('click', async () => {
+      if (!window.confirm(`Forget saved folder "${row.name}"? Books already imported stay in the library; only the rescan shortcut is removed.`)) return;
+      await records.deleteHandle(row.key);
+      await renderSavedFolders();
+    });
+    item.append(label, rescan, forget);
+    list.append(item);
+  }
+}
+
+$('group-folder').addEventListener('change', renderLibrary);
+
+// ---------- Share target inbox and desktop file handlers (v0.3) ----------
+async function importSharedInbox() {
+  const items = await records.allInbox().catch(() => []);
+  if (!items.length) return;
+  const files = items.map((item) => new File([item.bytes], item.name, { type: item.type }));
+  await importFiles(files);
+  for (const item of items) await records.deleteInbox(item.id);
+}
+
+if ('launchQueue' in window) {
+  window.launchQueue.setConsumer(async (params) => {
+    const files = await filesFromLaunchParams(params);
+    if (files.length) await importFiles(files);
+  });
+}
 
 const dropZone = $('drop-zone');
 let dragDepth = 0;
@@ -656,7 +874,10 @@ function openBookDialog(record) {
     ['Sections or pages', String(record.pageCount || record.spineCount)],
     ['Layout', record.format === 'epub' ? (record.fixedLayout ? 'Fixed layout' : 'Reflowable') : 'Page based'],
     ['Text layer', record.format === 'cbz' ? 'Images only' : record.hasText === false ? 'No text layer found in sampled pages' : 'Available'],
-    ['Stored in', byteStore.backend()],
+    ['Stored in', record.storage === 'in-place'
+      ? 'Read in place from its folder (no copy in browser storage)'
+      : byteStore.backend()],
+    ['Source folder', record.sourceFolder || 'Imported files'],
     ['Added', (record.addedAt || '').slice(0, 10)],
     ['Progress', progress ? `${percentLabel(progress.progression)} (saved ${progress.updatedAt.slice(0, 10)})` : 'Not started'],
     ['Content hash', `${record.sha256.slice(0, 16)}...`],
@@ -704,9 +925,11 @@ $('book-export-markdown').addEventListener('click', () => {
 $('book-remove').addEventListener('click', () => {
   if (!dialogRecord) return;
   const meta = displayMetadata(dialogRecord, library.overlays.get(dialogRecord.sha256));
-  $('remove-text').textContent =
-    `This deletes the stored copy of "${meta.title}" (${formatBytes(dialogRecord.size)}) ` +
-    'from this browser. Your original file elsewhere is untouched.';
+  $('remove-text').textContent = dialogRecord.storage === 'in-place'
+    ? `This removes "${meta.title}" from the library and drops its folder access. ` +
+      'The original file in its folder is untouched.'
+    : `This deletes the stored copy of "${meta.title}" (${formatBytes(dialogRecord.size)}) ` +
+      'from this browser. Your original file elsewhere is untouched.';
   $('keep-state').checked = true;
   $('book-dialog').close();
   $('remove-dialog').showModal();
@@ -769,7 +992,9 @@ $('storage-button').addEventListener('click', async () => {
       const th = document.createElement('th');
       th.textContent = meta.title;
       const td = document.createElement('td');
-      td.textContent = formatBytes(record.size);
+      td.textContent = record.storage === 'in-place'
+        ? `${formatBytes(record.size)} (in place, not in browser storage)`
+        : formatBytes(record.size);
       tr.append(th, td);
       perBook.append(tr);
     }
@@ -925,7 +1150,9 @@ async function openBook(sha256) {
   if (!record) return;
   const bytes = await byteStore.get(`books/${sha256}`);
   if (!bytes) {
-    showNotice('The stored copy of this book is missing (site data may have been cleared). Reimport the file to restore it.');
+    showNotice(record.storage === 'in-place'
+      ? 'This book is read in place and folder permission is not currently granted, or the file moved. Rescan its folder from the library, or reimport the file.'
+      : 'The stored copy of this book is missing (site data may have been cleared). Reimport the file to restore it.');
     return;
   }
   $('reader-loading').hidden = false;
@@ -1687,18 +1914,40 @@ function updateRepairList() {
   reader.repairIds = new Set();
   if (!reader.searchSections) return;
   for (const item of reader.annotations) {
-    if (item.kind === 'bookmark') {
-      if (item.anchor.spineIndex >= unitCount()) reader.repairIds.add(item.id);
-      continue;
+    if (annotationNeedsRepair(item, reader.searchSections, unitCount())) {
+      reader.repairIds.add(item.id);
     }
-    if (!item.quote) continue;
-    const section = reader.searchSections[item.anchor.spineIndex];
-    const quote = item.quote.replace(/\s+/g, ' ').trim().toLowerCase();
-    const inAnchor = section?.text.replace(/\s+/g, ' ').toLowerCase().includes(quote);
-    const anywhere = reader.searchSections.some((candidate) =>
-      candidate.text.replace(/\s+/g, ' ').toLowerCase().includes(quote));
-    if (!inAnchor && !anywhere) reader.repairIds.add(item.id);
   }
+}
+
+async function repairAnnotation(item) {
+  const sections = await ensureSearchIndex();
+  const found = findQuoteAnchor(sections, item);
+  if (!found) {
+    showNotice('That quote was not found in this copy of the book, so the note stays in the repair list.');
+    return;
+  }
+  const repaired = {
+    ...item,
+    anchor: {
+      ...item.anchor,
+      href: found.href || item.anchor.href,
+      spineIndex: found.spineIndex,
+      fraction: found.fraction,
+      progression: found.progression,
+      chapter: found.chapter || item.anchor.chapter,
+      page: found.page,
+      pdf: item.anchor.pdf ? { ...item.anchor.pdf, page: found.page } : item.anchor.pdf,
+    },
+    updated: nowIso(),
+  };
+  await saveAnnotation(repaired);
+  updateRepairList();
+  renderAnnotationLists();
+  showNotice(`Re-anchored to ${found.chapter || `page ${found.page}`}.`, false);
+  closeSidePanel();
+  await renderUnit(found.spineIndex, found.fraction);
+  showChrome();
 }
 
 function annotationCard(item) {
@@ -1733,6 +1982,13 @@ function annotationCard(item) {
     showChrome();
   });
   actions.append(go);
+  if (reader.repairIds.has(item.id) && item.quote) {
+    const repair = document.createElement('button');
+    repair.type = 'button';
+    repair.textContent = 'Find quote and re-anchor';
+    repair.addEventListener('click', () => repairAnnotation(item));
+    actions.append(repair);
+  }
   if (item.kind !== 'bookmark') {
     const edit = document.createElement('button');
     edit.type = 'button';
@@ -1744,7 +2000,12 @@ function annotationCard(item) {
   remove.type = 'button';
   remove.textContent = 'Delete';
   remove.addEventListener('click', async () => {
-    if (!window.confirm('Delete this annotation? This cannot be undone.')) return;
+    const what = item.note
+      ? `the note "${item.note.slice(0, 80)}"`
+      : item.quote
+        ? `the ${item.kind} on "${item.quote.slice(0, 80)}"`
+        : `this ${item.kind}`;
+    if (!window.confirm(`Delete ${what}? This cannot be undone.`)) return;
     await records.deleteAnnotation(item.id);
     reader.annotations = reader.annotations.filter((a) => a.id !== item.id);
     library.annotations = library.annotations.filter((a) => a.id !== item.id);
@@ -2032,13 +2293,38 @@ window.addEventListener('resize', () => {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register(`sw.js?v=${APP_VERSION}`).then((registration) => {
     const showUpdate = () => { $('update-banner').hidden = false; };
-    if (registration.waiting && navigator.serviceWorker.controller) showUpdate();
+    const offerIfNewer = (worker) => {
+      if (!worker || !navigator.serviceWorker.controller) return;
+      // Ask the waiting worker its version; only a genuinely newer shell
+      // prompts, so same-version reinstalls never nag mid-book.
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (event) => {
+        if (shouldOfferUpdate({
+          runningVersion: APP_VERSION,
+          waitingVersion: event.data?.version,
+          hasController: Boolean(navigator.serviceWorker.controller),
+        })) showUpdate();
+      };
+      worker.postMessage({ type: 'GET_VERSION' }, [channel.port2]);
+      // Older workers without GET_VERSION: fall back to prompting, the
+      // pre-v0.3 behavior, after a short wait with no reply.
+      setTimeout(() => {
+        if ($('update-banner').hidden && registration.waiting === worker) showUpdate();
+      }, 800);
+    };
+    if (registration.waiting) offerIfNewer(registration.waiting);
     registration.addEventListener('updatefound', () => {
       const worker = registration.installing;
       if (!worker) return;
       worker.addEventListener('statechange', () => {
-        if (worker.state === 'installed' && navigator.serviceWorker.controller) showUpdate();
+        if (worker.state === 'installed') offerIfNewer(worker);
       });
+    });
+    // Returning browsers check for a new shell on load and when the tab
+    // becomes visible again, instead of waiting for the browser schedule.
+    registration.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') registration.update().catch(() => {});
     });
     $('update-button').addEventListener('click', () => {
       if (registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
@@ -2059,4 +2345,13 @@ if ('serviceWorker' in navigator) {
 $('update-dismiss').addEventListener('click', () => { $('update-banner').hidden = true; });
 
 // ---------- Boot ----------
-loadLibrary().then(renderLibrary);
+loadLibrary().then(renderLibrary).then(async () => {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('shared') === 'error') {
+    showNotice('The shared files could not be received. Try sharing again, or use Import.');
+  }
+  await importSharedInbox();
+  if (params.has('shared')) {
+    window.history.replaceState(null, '', window.location.pathname);
+  }
+});
