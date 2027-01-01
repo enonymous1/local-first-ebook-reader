@@ -2,7 +2,7 @@
 // never in Cache Storage. Bump VERSION with every release; asset URLs in
 // the shell carry the same version as a cache-busting query.
 
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 const CACHE = `lfer-shell-${VERSION}`;
 const ASSETS = [
   './',
@@ -13,15 +13,27 @@ const ASSETS = [
   `js/epub.js?v=${VERSION}`,
   `js/db.js?v=${VERSION}`,
   `js/theme.js?v=${VERSION}`,
+  `js/formats.js?v=${VERSION}`,
+  `js/pdf.js?v=${VERSION}`,
   `manifest.webmanifest?v=${VERSION}`,
   `icons/icon-192.png?v=${VERSION}`,
   `icons/icon-512.png?v=${VERSION}`,
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(ASSETS)),
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(ASSETS);
+    // PDF.js is vendored under an explicitly versioned directory. Its
+    // asset manifest lists every shipped file so the whole reader,
+    // including CMaps, fonts, and wasm decoders, works offline.
+    const manifestUrl = `vendor/pdfjs-6.5.438/assets.json?v=${VERSION}`;
+    const response = await fetch(manifestUrl);
+    if (!response.ok) throw new Error('PDF.js asset manifest missing');
+    const manifest = await response.clone().json();
+    await cache.put(manifestUrl, response);
+    await cache.addAll(manifest.assets);
+  })());
 });
 
 self.addEventListener('activate', (event) => {
@@ -46,7 +58,7 @@ self.addEventListener('fetch', (event) => {
     caches.match(event.request, { ignoreSearch: false }).then((cached) => {
       if (cached) return cached;
       return fetch(event.request).then((response) => {
-        if (response.ok && ASSETS.some((asset) => url.pathname.endsWith(asset.split('?')[0]))) {
+        if (response.ok && (ASSETS.some((asset) => url.pathname.endsWith(asset.split('?')[0])) || url.pathname.includes('/vendor/pdfjs-6.5.438/'))) {
           const copy = response.clone();
           caches.open(CACHE).then((cache) => cache.put(event.request, copy));
         }

@@ -3,7 +3,7 @@
 // the storage health panel says which backend is in use.
 
 const DB_NAME = 'local-first-ebook-reader';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise = null;
 
@@ -25,6 +25,14 @@ function openDb() {
         if (event.oldVersion < 2) {
           db.createObjectStore('settings', { keyPath: 'sha256' });
         }
+        // v3 adds annotations and a per-book search index. Existing books,
+        // overlays, progress, settings, and blobs are untouched; missing
+        // annotation/search rows simply mean none have been created yet.
+        if (event.oldVersion < 3) {
+          const annotations = db.createObjectStore('annotations', { keyPath: 'id' });
+          annotations.createIndex('book', 'book', { unique: false });
+          db.createObjectStore('searchIndex', { keyPath: 'book' });
+        }
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -39,6 +47,19 @@ async function tx(store, mode, run) {
     const transaction = db.transaction(store, mode);
     const request = run(transaction.objectStore(store));
     transaction.oncomplete = () => resolve(request ? request.result : undefined);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+async function txMany(stores, mode, run) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(stores, mode);
+    const result = run(Object.fromEntries(
+      stores.map((name) => [name, transaction.objectStore(name)]),
+    ));
+    transaction.oncomplete = () => resolve(result);
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   });
@@ -62,6 +83,44 @@ export const records = {
   putSettings: (sha256, settings) =>
     tx('settings', 'readwrite', (s) => s.put({ sha256, ...settings })),
   deleteSettings: (sha256) => tx('settings', 'readwrite', (s) => s.delete(sha256)),
+  allSettings: () => tx('settings', 'readonly', (s) => s.getAll()),
+  putAnnotation: (annotation) => tx('annotations', 'readwrite', (s) => s.put(annotation)),
+  deleteAnnotation: (id) => tx('annotations', 'readwrite', (s) => s.delete(id)),
+  allAnnotations: () => tx('annotations', 'readonly', (s) => s.getAll()),
+  annotationsForBook: async (book) => {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction('annotations', 'readonly')
+        .objectStore('annotations').index('book').getAll(book);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  },
+  deleteAnnotationsForBook: async (book) => {
+    const items = await records.annotationsForBook(book);
+    await txMany(['annotations'], 'readwrite', ({ annotations }) => {
+      for (const item of items) annotations.delete(item.id);
+    });
+  },
+  getSearchIndex: (book) => tx('searchIndex', 'readonly', (s) => s.get(book)),
+  putSearchIndex: (record) => tx('searchIndex', 'readwrite', (s) => s.put(record)),
+  deleteSearchIndex: (book) => tx('searchIndex', 'readwrite', (s) => s.delete(book)),
+  replaceState: async (state) => {
+    await txMany(
+      ['annotations', 'progress', 'overlays', 'settings'],
+      'readwrite',
+      (stores) => {
+        stores.annotations.clear();
+        for (const item of state.annotations) stores.annotations.put(item);
+        stores.progress.clear();
+        for (const item of state.progress) stores.progress.put(item);
+        stores.overlays.clear();
+        for (const item of state.overlays) stores.overlays.put(item);
+        stores.settings.clear();
+        for (const item of state.settings) stores.settings.put(item);
+      },
+    );
+  },
 };
 
 export function opfsAvailable() {

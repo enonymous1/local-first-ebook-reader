@@ -1,14 +1,14 @@
 {
-  "description": "Static installable web reader for DRM-free EPUB files. No account, no upload, no analytics.",
+  "description": "Static installable web reader for DRM-free EPUB, PDF, and CBZ files. No account, no upload, no analytics.",
   "license": "MIT",
   "name": "local-first-ebook-reader",
   "private": true,
   "scripts": {
-    "check": "node --check js/app.js && node --check js/model.js && node --check js/epub.js && node --check js/db.js && node --check js/theme.js && node --check sw.js",
+    "check": "node --check js/app.js && node --check js/model.js && node --check js/epub.js && node --check js/formats.js && node --check js/pdf.js && node --check js/db.js && node --check js/theme.js && node --check sw.js",
     "gate": "npm run check && npm test",
     "serve": "python3 -m http.server 8000",
     "test": "node --test tests/*.test.mjs"
   },
   "type": "module",
-  "version": "0.1.1"
+  "version": "0.2.0"
 }

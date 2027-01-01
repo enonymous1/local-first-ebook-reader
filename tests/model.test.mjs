@@ -93,8 +93,8 @@ test('progressRecord shape, clamping, and progression math', () => {
     nowIso: '2027-01-01T00:00:00Z',
   });
   assert.deepEqual(Object.keys(record).sort(), [
-    'book', 'deviceLabel', 'fraction', 'href', 'progression',
-    'spineIndex', 'updatedAt',
+    'book', 'deviceLabel', 'format', 'fraction', 'href', 'page', 'pageCount',
+    'progression', 'spineIndex', 'updatedAt',
   ]);
   assert.equal(record.progression, 2.5 / 6);
   const clamped = progressRecord({
@@ -189,7 +189,7 @@ test('import toast: clean run auto-dismisses, refusals and errors stick', () => 
 
   const refused = importToastModel([
     { kind: 'imported', message: 'a.epub: imported' },
-    { kind: 'refused', message: 'c.pdf: PDF support arrives in v0.2' },
+    { kind: 'refused', message: 'c.txt: unsupported file type' },
   ]);
   assert.equal(refused.sticky, true);
   assert.match(refused.summary, /1 not imported/);

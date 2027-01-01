@@ -1,7 +1,7 @@
 // Pure model logic: identity, import decisions, metadata overlay, progress.
 // No DOM, no storage. Unit tested in tests/model.test.mjs.
 
-export const APP_VERSION = '0.1.1';
+export const APP_VERSION = '0.2.0';
 
 export async function sha256Hex(buffer) {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer);
@@ -14,7 +14,7 @@ export function classifyFile(name, type = '') {
   const lower = String(name || '').toLowerCase();
   if (lower.endsWith('.epub') || type === 'application/epub+zip') return 'epub';
   if (lower.endsWith('.pdf') || type === 'application/pdf') return 'pdf';
-  if (lower.endsWith('.cbz') || lower.endsWith('.cbr')) return 'cbz';
+  if (lower.endsWith('.cbz')) return 'cbz';
   return 'other';
 }
 
@@ -70,21 +70,29 @@ export function applyOverlayEdit(overlay, edits, nowIso) {
 
 export function progressRecord({
   book,
+  format = 'epub',
   href,
   spineIndex,
   fraction,
   spineCount,
+  page,
+  pageCount,
   deviceLabel,
   nowIso,
 }) {
   if (!/^[0-9a-f]{64}$/.test(book || '')) throw new Error('progress: bad book hash');
-  const count = Math.max(1, Math.floor(spineCount) || 1);
-  const index = Math.min(count - 1, Math.max(0, Math.floor(spineIndex) || 0));
+  const cleanFormat = ['epub', 'pdf', 'cbz'].includes(format) ? format : 'epub';
+  const count = Math.max(1, Math.floor(spineCount || pageCount) || 1);
+  const rawIndex = spineIndex == null && page != null ? Number(page) - 1 : spineIndex;
+  const index = Math.min(count - 1, Math.max(0, Math.floor(rawIndex) || 0));
   const frac = Math.min(1, Math.max(0, Number(fraction) || 0));
   return {
     book,
+    format: cleanFormat,
     href: cleanText(href, 500),
     spineIndex: index,
+    page: index + 1,
+    pageCount: count,
     fraction: frac,
     progression: Math.min(1, (index + frac) / count),
     deviceLabel: cleanText(deviceLabel, 80) || 'this device',
@@ -123,6 +131,9 @@ export const READER_SETTING_DEFAULTS = Object.freeze({
   margins: 'normal', // narrow | normal | wide
   alignment: 'book', // book | left | justify
   pageTheme: 'auto', // auto | light | sepia | dark
+  pdfZoomMode: 'fit-width', // fit-width | fit-page | custom
+  pdfScale: 1,
+  cbzSpread: 'auto', // auto | single | spread
 });
 
 const SETTING_CHOICES = {
@@ -130,6 +141,8 @@ const SETTING_CHOICES = {
   margins: ['narrow', 'normal', 'wide'],
   alignment: ['book', 'left', 'justify'],
   pageTheme: ['auto', 'light', 'sepia', 'dark'],
+  pdfZoomMode: ['fit-width', 'fit-page', 'custom'],
+  cbzSpread: ['auto', 'single', 'spread'],
 };
 
 export function sanitizeReaderSettings(raw) {
@@ -139,6 +152,8 @@ export function sanitizeReaderSettings(raw) {
   if (Number.isFinite(scale)) out.fontScale = Math.min(1.8, Math.max(0.7, scale));
   const lh = Number(raw.lineHeight);
   if (Number.isFinite(lh)) out.lineHeight = Math.min(2.2, Math.max(1.2, lh));
+  const pdfScale = Number(raw.pdfScale);
+  if (Number.isFinite(pdfScale)) out.pdfScale = Math.min(4, Math.max(0.25, pdfScale));
   for (const [field, choices] of Object.entries(SETTING_CHOICES)) {
     if (choices.includes(raw[field])) out[field] = raw[field];
   }
@@ -226,4 +241,357 @@ export function importToastModel(results) {
     sticky: refused > 0 || errors > 0,
     details: list.map((r) => r.message),
   };
+}
+
+// ---------- Annotations, search, export, and merge (v0.2) ----------
+// One record shape covers EPUB, PDF, and CBZ. Anchors are redundant:
+// location fields get the reader close, quote plus context repairs the
+// exact spot, and progression is the last resort. Records that cannot be
+// matched stay in the library and surface in the repair list.
+export const ANNOTATION_COLORS = Object.freeze([
+  { id: 'yellow', label: 'Yellow' },
+  { id: 'green', label: 'Green' },
+  { id: 'blue', label: 'Blue' },
+  { id: 'pink', label: 'Pink' },
+  { id: 'orange', label: 'Orange' },
+]);
+
+const HASH_RE = /^[0-9a-f]{64}$/;
+const ANNOTATION_KINDS = ['highlight', 'note', 'bookmark'];
+
+function clamp01(value) {
+  return Math.min(1, Math.max(0, Number(value) || 0));
+}
+
+function cleanRects(rects) {
+  if (!Array.isArray(rects)) return [];
+  return rects.slice(0, 80).map((rect) => {
+    const values = Array.isArray(rect) ? rect : [rect?.x, rect?.y, rect?.w, rect?.h];
+    return values.slice(0, 4).map((value) => clamp01(value));
+  }).filter((rect) => rect.length === 4 && rect[2] > 0 && rect[3] > 0);
+}
+
+export function sanitizeAnnotation(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const book = String(raw.book || '').replace(/^sha256:/, '');
+  if (!HASH_RE.test(book)) return null;
+  const kind = ANNOTATION_KINDS.includes(raw.kind) ? raw.kind : 'highlight';
+  const anchor = raw.anchor && typeof raw.anchor === 'object' ? raw.anchor : {};
+  const pdf = anchor.pdf && typeof anchor.pdf === 'object' ? anchor.pdf : null;
+  const colorIds = ANNOTATION_COLORS.map((color) => color.id);
+  const created = cleanText(raw.created, 40) || new Date(0).toISOString();
+  const updated = cleanText(raw.updated, 40) || created;
+  return {
+    id: cleanText(raw.id, 100) || `${book.slice(0, 12)}-${created}`,
+    book,
+    kind,
+    quote: cleanText(raw.quote, 4000),
+    prefix: cleanText(raw.prefix, 200),
+    suffix: cleanText(raw.suffix, 200),
+    anchor: {
+      format: ['epub', 'pdf', 'cbz'].includes(anchor.format) ? anchor.format : 'epub',
+      href: cleanText(anchor.href, 500),
+      spineIndex: Math.max(0, Math.floor(anchor.spineIndex) || 0),
+      fraction: clamp01(anchor.fraction),
+      progression: clamp01(anchor.progression),
+      chapter: cleanText(anchor.chapter, 300),
+      pdf: pdf ? {
+        page: Math.max(1, Math.floor(pdf.page) || 1),
+        rects: cleanRects(pdf.rects),
+      } : null,
+      page: Math.max(1, Math.floor(anchor.page) || 1),
+      rects: cleanRects(anchor.rects),
+    },
+    note: cleanText(raw.note, 4000),
+    color: colorIds.includes(raw.color) ? raw.color : 'yellow',
+    created,
+    updated,
+  };
+}
+
+export function createAnnotation({
+  id, book, kind = 'highlight', quote = '', prefix = '', suffix = '',
+  anchor = {}, note = '', color = 'yellow', nowIso,
+}) {
+  const record = sanitizeAnnotation({
+    id: id || globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`,
+    book, kind, quote, prefix, suffix, anchor, note, color,
+    created: nowIso, updated: nowIso,
+  });
+  if (!record) throw new Error('annotation: bad book hash');
+  return record;
+}
+
+export function annotationContext(text, quote) {
+  const haystack = String(text || '').replace(/\s+/g, ' ');
+  const needle = String(quote || '').replace(/\s+/g, ' ').trim();
+  const index = needle ? haystack.indexOf(needle) : -1;
+  if (index < 0) return { prefix: '', suffix: '' };
+  return {
+    prefix: haystack.slice(Math.max(0, index - 32), index),
+    suffix: haystack.slice(index + needle.length, index + needle.length + 32),
+  };
+}
+
+export function normalizeSearchText(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim();
+}
+
+// Sections are {label, href, spineIndex, page, text}. Search is literal and
+// case-insensitive, with snippets sized for a side panel.
+export function searchSections(sections, query, limit = 100) {
+  const needle = normalizeSearchText(query).toLowerCase();
+  if (!needle) return [];
+  const results = [];
+  for (const section of sections || []) {
+    const text = normalizeSearchText(section.text);
+    const lower = text.toLowerCase();
+    let from = 0;
+    while (results.length < limit) {
+      const index = lower.indexOf(needle, from);
+      if (index < 0) break;
+      const start = Math.max(0, index - 70);
+      const end = Math.min(text.length, index + needle.length + 90);
+      results.push({
+        label: section.label || (section.page ? `Page ${section.page}` : 'Section'),
+        href: section.href || '',
+        spineIndex: section.spineIndex ?? null,
+        page: section.page ?? null,
+        index,
+        fraction: text.length ? index / text.length : 0,
+        snippet: `${start ? '...' : ''}${text.slice(start, end)}${end < text.length ? '...' : ''}`,
+        quote: text.slice(index, index + needle.length),
+      });
+      from = index + Math.max(1, needle.length);
+    }
+    if (results.length >= limit) break;
+  }
+  return results;
+}
+
+export function libraryView(books, overlays, progress, {
+  filter = '', sort = 'recent', status = 'all',
+} = {}) {
+  const overlayMap = overlays instanceof Map ? overlays : new Map((overlays || []).map((o) => [o.sha256, o]));
+  const progressMap = progress instanceof Map ? progress : new Map((progress || []).map((p) => [p.book, p]));
+  const needle = String(filter || '').trim().toLowerCase();
+  const rows = (books || []).map((record) => ({
+    record,
+    meta: displayMetadata(record, overlayMap.get(record.sha256)),
+    progress: progressMap.get(record.sha256) || null,
+  })).filter(({ meta, progress: item }) => {
+    const progression = item?.progression || 0;
+    if (status === 'reading' && !(progression > 0 && progression < 0.995)) return false;
+    if (status === 'finished' && progression < 0.995) return false;
+    if (status === 'unread' && progression > 0) return false;
+    return !needle || `${meta.title} ${meta.author} ${meta.series}`.toLowerCase().includes(needle);
+  });
+  const byText = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+  rows.sort((a, b) => {
+    if (sort === 'title') return byText(a.meta.title, b.meta.title);
+    if (sort === 'author') return byText(a.meta.author, b.meta.author) || byText(a.meta.title, b.meta.title);
+    if (sort === 'progress') return (b.progress?.progression || 0) - (a.progress?.progression || 0);
+    const aTime = a.progress?.updatedAt || a.record.addedAt || '';
+    const bTime = b.progress?.updatedAt || b.record.addedAt || '';
+    return bTime.localeCompare(aTime);
+  });
+  return rows;
+}
+
+export function continueReading(books, overlays, progress, limit = 8) {
+  return libraryView(books, overlays, progress, { sort: 'recent', status: 'reading' })
+    .slice(0, limit);
+}
+
+export function storageImportWarning(totalBytes, health) {
+  const total = Math.max(0, Number(totalBytes) || 0);
+  if (!health || health.quota == null || health.usage == null) {
+    return { level: 'unknown', message: 'Storage quota is not reported by this browser.' };
+  }
+  const available = Math.max(0, health.quota - health.usage);
+  if (total > available) {
+    return {
+      level: 'blocked',
+      available,
+      message: `Not enough browser storage: ${formatBytes(total)} selected, ${formatBytes(available)} available.`,
+    };
+  }
+  if (total > available * 0.8) {
+    return {
+      level: 'warning',
+      available,
+      message: `This import uses most of the remaining browser storage (${formatBytes(total)} of ${formatBytes(available)} available).`,
+    };
+  }
+  return { level: 'ok', available, message: '' };
+}
+
+function publicBook(record, overlay) {
+  const meta = displayMetadata(record, overlay);
+  return {
+    sha256: record.sha256,
+    format: record.format || 'epub',
+    filename: record.filename || '',
+    title: meta.title,
+    author: meta.author,
+    size: record.size || 0,
+  };
+}
+
+export function exportState({
+  books = [], overlays = [], progress = [], annotations = [], settings = [],
+  exportedAt,
+} = {}) {
+  const overlayMap = new Map(overlays.map((o) => [o.sha256, o]));
+  return {
+    schema: 'local-first-ebook-reader-state',
+    schemaVersion: 1,
+    appVersion: APP_VERSION,
+    exportedAt,
+    books: books.map((book) => publicBook(book, overlayMap.get(book.sha256))),
+    overlays: overlays.map((overlay) => ({ ...overlay })),
+    progress: progress.map((item) => ({ ...item })),
+    annotations: annotations.map(sanitizeAnnotation).filter(Boolean),
+    settings: settings.map((item) => ({ ...item })),
+  };
+}
+
+function markdownEscape(text) {
+  return String(text || '').replace(/\r\n/g, '\n').trim();
+}
+
+export function annotationsMarkdown({ books = [], overlays = [], progress = [], annotations = [] }) {
+  const overlayMap = new Map(overlays.map((o) => [o.sha256, o]));
+  const progressMap = new Map(progress.map((p) => [p.book, p]));
+  const byBook = new Map();
+  for (const raw of annotations) {
+    const annotation = sanitizeAnnotation(raw);
+    if (!annotation) continue;
+    if (!byBook.has(annotation.book)) byBook.set(annotation.book, []);
+    byBook.get(annotation.book).push(annotation);
+  }
+  const lines = ['# Reading notes', ''];
+  const bookMap = new Map(books.map((book) => [book.sha256, book]));
+  const hashes = [...new Set([...bookMap.keys(), ...byBook.keys()])];
+  let wroteBook = false;
+  for (const hash of hashes) {
+    const record = bookMap.get(hash) || { sha256: hash, title: '', author: '', filename: hash };
+    const meta = displayMetadata(record, overlayMap.get(hash));
+    const items = (byBook.get(hash) || []).sort((a, b) =>
+      (a.anchor.progression - b.anchor.progression) || a.created.localeCompare(b.created));
+    const itemProgress = progressMap.get(hash);
+    if (!items.length && !itemProgress) continue;
+    wroteBook = true;
+    lines.push(`## ${markdownEscape(meta.title)}`, '');
+    lines.push(`Author: ${markdownEscape(meta.author)}`, '');
+    lines.push(`Book SHA-256: \`${hash}\``, '');
+    if (itemProgress) {
+      const place = itemProgress.format === 'epub'
+        ? `${percentLabel(itemProgress.progression)} through the book`
+        : `Page ${itemProgress.page || itemProgress.spineIndex + 1} of ${itemProgress.pageCount || 'unknown'} (${percentLabel(itemProgress.progression)})`;
+      lines.push(`Progress: ${place}`, '');
+    }
+    for (const item of items) {
+      const chapter = item.anchor.chapter || (item.anchor.pdf ? `Page ${item.anchor.pdf.page}` : `Page ${item.anchor.page}`);
+      const place = item.anchor.pdf
+        ? `Page ${item.anchor.pdf.page}`
+        : `${percentLabel(item.anchor.progression)}`;
+      lines.push(`### ${item.kind[0].toUpperCase()}${item.kind.slice(1)}: ${markdownEscape(chapter)}`, '');
+      if (item.quote) lines.push(`> ${markdownEscape(item.quote).replace(/\n/g, '\n> ')}`, '');
+      if (item.note) lines.push(markdownEscape(item.note), '');
+      lines.push(`Location: ${place}. Color: ${item.color}.`, '');
+    }
+  }
+  if (!wroteBook) lines.push('No annotations or progress exported.', '');
+  return `${lines.join('\n').trim()}\n`;
+}
+
+function sameJson(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function mergeKeyed(existing, incoming, keyOf, decide, report, label) {
+  const merged = new Map((existing || []).map((item) => [keyOf(item), item]));
+  for (const item of incoming || []) {
+    const key = keyOf(item);
+    if (!key) {
+      report.skipped += 1;
+      report.conflicts.push(`${label}: skipped a record without a valid key.`);
+      continue;
+    }
+    if (!merged.has(key)) {
+      merged.set(key, item);
+      report.added += 1;
+      continue;
+    }
+    const current = merged.get(key);
+    if (sameJson(current, item)) {
+      report.skipped += 1;
+      continue;
+    }
+    const decision = decide(current, item, key);
+    if (decision === 'update') {
+      merged.set(key, item);
+      report.updated += 1;
+    } else if (decision === 'conflict') {
+      report.skipped += 1;
+      report.conflicts.push(`${label} ${key}: kept existing value because the imported value conflicts.`);
+    } else {
+      report.skipped += 1;
+    }
+  }
+  return [...merged.values()];
+}
+
+// Merge imported state without letting it overwrite hand-typed overlays.
+// Newer progress and annotations win. Equal-time differences are named as
+// conflicts and the existing value stays.
+export function mergeImportedState(existing, incoming) {
+  const report = { added: 0, updated: 0, skipped: 0, conflicts: [] };
+  const cleanIncomingAnnotations = (incoming?.annotations || [])
+    .map(sanitizeAnnotation).filter(Boolean);
+  const invalidAnnotations = (incoming?.annotations || []).length - cleanIncomingAnnotations.length;
+  if (invalidAnnotations > 0) {
+    report.skipped += invalidAnnotations;
+    report.conflicts.push(`annotations: skipped ${invalidAnnotations} invalid record(s).`);
+  }
+  const annotations = mergeKeyed(
+    (existing?.annotations || []).map(sanitizeAnnotation).filter(Boolean),
+    cleanIncomingAnnotations,
+    (item) => item.id,
+    (current, item) => {
+      if (item.updated > current.updated) return 'update';
+      if (item.updated === current.updated) return 'conflict';
+      return 'skip';
+    },
+    report,
+    'annotation',
+  );
+  const progress = mergeKeyed(
+    existing?.progress || [], incoming?.progress || [], (item) => item.book,
+    (current, item) => {
+      if ((item.updatedAt || '') > (current.updatedAt || '')) return 'update';
+      if ((item.updatedAt || '') === (current.updatedAt || '')) return 'conflict';
+      return 'skip';
+    },
+    report,
+    'progress',
+  );
+  const overlays = mergeKeyed(
+    existing?.overlays || [], incoming?.overlays || [], (item) => item.sha256,
+    () => 'conflict', report, 'metadata overlay',
+  );
+  const settings = mergeKeyed(
+    existing?.settings || [], incoming?.settings || [], (item) => item.sha256,
+    () => 'conflict', report, 'reader settings',
+  );
+  return { state: { annotations, progress, overlays, settings }, report };
+}
+
+export function databaseMigrationPlan(oldVersion) {
+  const stores = [];
+  if (oldVersion < 1) stores.push('books', 'overlays', 'progress', 'blobs');
+  if (oldVersion < 2) stores.push('settings');
+  if (oldVersion < 3) stores.push('annotations', 'searchIndex');
+  return stores;
 }

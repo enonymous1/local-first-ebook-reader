@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Local-First Ebook Reader</title>
-<meta name="description" content="Read your own DRM-free EPUB files in the browser. No account, no upload, no analytics. Books and reading state stay in browser storage on your device.">
+<meta name="description" content="Read your own DRM-free EPUB, PDF, and CBZ files in the browser. No account, no upload, no analytics. Books and reading state stay in browser storage on your device.">
 <meta name="theme-color" content="#faf6ee">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: about:; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; worker-src 'self'">
-<link rel="manifest" href="manifest.webmanifest?v=0.1.1">
-<link rel="icon" href="icons/icon-192.png?v=0.1.1" type="image/png">
-<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.1.1">
-<link rel="stylesheet" href="css/app.css?v=0.1.1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: about:; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; worker-src 'self'">
+<link rel="manifest" href="manifest.webmanifest?v=0.2.0">
+<link rel="icon" href="icons/icon-192.png?v=0.2.0" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.2.0">
+<link rel="stylesheet" href="css/app.css?v=0.2.0">
 </head>
 <body>
 <header class="topbar">
@@ -18,10 +18,12 @@
     <span class="brand-mark" aria-hidden="true"></span>
     <div>
       <h1>Local-First Ebook Reader</h1>
-      <p class="tagline">Your EPUB files, read in the browser. No account, no upload.</p>
+      <p class="tagline">Your EPUB, PDF, and CBZ files, read in the browser. No account, no upload.</p>
     </div>
   </div>
   <div class="topbar-actions">
+    <button id="install-button" class="ghost-button" type="button" hidden>Install app</button>
+    <button id="shortcuts-button" class="icon-button" type="button" aria-label="Keyboard shortcuts">?</button>
     <button id="storage-button" class="ghost-button" type="button" aria-label="Storage health"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span class="storage-label">Storage</span></button>
     <div class="theme-picker">
       <button id="theme-button" class="icon-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Theme: Auto"></button>
@@ -39,18 +41,45 @@
 <main id="library-view">
   <section class="toolbar" aria-label="Library tools">
     <label class="import-button">
-      Import EPUB files
-      <input id="file-input" type="file" accept=".epub,application/epub+zip,.pdf,.cbz" multiple hidden>
+      Import books
+      <input id="file-input" type="file" accept=".epub,application/epub+zip,.pdf,application/pdf,.cbz,application/vnd.comicbook+zip" multiple hidden>
     </label>
     <input id="search-input" type="search" placeholder="Filter by title or author" aria-label="Filter by title or author">
+    <label class="sort-label">Sort
+      <select id="sort-select" aria-label="Sort library">
+        <option value="recent">Recent</option>
+        <option value="title">Title</option>
+        <option value="author">Author</option>
+        <option value="progress">Progress</option>
+      </select>
+    </label>
     <div class="view-toggle" role="group" aria-label="Library layout">
       <button id="grid-button" type="button" aria-pressed="true">Grid</button>
       <button id="list-button" type="button" aria-pressed="false">List</button>
     </div>
   </section>
+  <div class="library-actions" aria-label="Library state actions">
+    <div class="filter-chips" role="group" aria-label="Filter by reading status">
+      <button type="button" data-status-filter="all" aria-pressed="true">All</button>
+      <button type="button" data-status-filter="reading" aria-pressed="false">Reading</button>
+      <button type="button" data-status-filter="finished" aria-pressed="false">Finished</button>
+      <button type="button" data-status-filter="unread" aria-pressed="false">Unread</button>
+    </div>
+    <div class="state-actions">
+      <button id="export-state-button" type="button" class="ghost-button">Export state</button>
+      <button id="export-markdown-button" type="button" class="ghost-button">Export notes</button>
+      <label class="ghost-button file-button">Import state
+        <input id="state-input" type="file" accept=".json,application/json" hidden>
+      </label>
+    </div>
+  </div>
+  <div id="import-progress" class="import-progress" role="status" aria-live="polite" hidden>
+    <span id="import-progress-label"></span>
+    <progress id="import-progress-bar" max="100" value="0"></progress>
+  </div>
 
   <div id="drop-zone" class="drop-zone">
-    <p><strong>Drop EPUB files here</strong> or use Import. Files are copied into browser storage on this device, identified by content hash, so renaming a file never loses your place. PDF and CBZ support arrives in v0.2.</p>
+    <p><strong>Drop EPUB, PDF, or CBZ files here</strong> or use Import. Files are copied into browser storage on this device, identified by content hash, so renaming a file never loses your place or notes.</p>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden>
@@ -64,27 +93,88 @@
     </details>
   </div>
   <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">
-    <p><strong>Drop EPUB files to import</strong><br>They are copied into browser storage on this device. Nothing is uploaded.</p>
+    <p><strong>Drop EPUB, PDF, or CBZ files to import</strong><br>They are copied into browser storage on this device. Nothing is uploaded.</p>
   </div>
 
   <section id="empty-state" class="empty-state" hidden>
     <h2>No books yet</h2>
-    <p>Import a DRM-free EPUB to start. The file is copied into this browser's storage, nothing is uploaded, and clearing site data will remove it, so keep your originals.</p>
+    <p>Import a DRM-free EPUB, PDF, or CBZ to start. The file is copied into this browser's storage, nothing is uploaded, and clearing site data will remove it, so keep your originals.</p>
   </section>
 
+  <section id="continue-section" class="continue-section" aria-label="Continue reading" hidden>
+    <h2>Continue reading</h2>
+    <div id="continue-row" class="continue-row"></div>
+  </section>
+  <p id="filtered-empty" class="empty-state" hidden>No books match this filter.</p>
   <section id="book-grid" class="book-grid" aria-label="Books"></section>
 </main>
 
 <main id="reader-view" hidden>
   <div class="reader-stage" id="reader-stage">
     <iframe id="reader-frame" title="Book content" sandbox="allow-same-origin"></iframe>
+    <div id="page-surface" class="page-surface" hidden>
+      <div id="page-scroll" class="page-scroll">
+        <div id="page-sheet" class="page-sheet">
+          <canvas id="page-canvas" aria-label="Book page"></canvas>
+          <div id="highlight-layer" class="highlight-layer" aria-hidden="true"></div>
+          <div id="text-layer" class="text-layer" aria-label="Selectable page text"></div>
+          <div id="cbz-spread" class="cbz-spread" hidden></div>
+        </div>
+      </div>
+      <p id="page-notice" class="page-notice" hidden></p>
+    </div>
+    <div id="reader-loading" class="reader-loading" role="status" hidden>Opening book...</div>
     <button id="page-prev" class="page-zone page-prev" type="button" aria-label="Previous page"></button>
     <button id="page-next" class="page-zone page-next" type="button" aria-label="Next page"></button>
     <div id="reader-hint" class="reader-hint" hidden>
       <p>Tap the edges or swipe to turn pages.<br>Tap the center to show or hide the controls.</p>
       <button id="reader-hint-dismiss" type="button">Got it</button>
     </div>
-    <nav id="toc-panel" class="toc-panel" aria-label="Table of contents" hidden></nav>
+    <aside id="side-panel" class="side-panel" aria-label="Book panel" hidden>
+      <div class="side-panel-head">
+        <div class="side-tabs" role="tablist" aria-label="Book panel tabs">
+          <button type="button" role="tab" data-panel-tab="contents" aria-selected="true">Contents</button>
+          <button type="button" role="tab" data-panel-tab="search" aria-selected="false">Search</button>
+          <button type="button" role="tab" data-panel-tab="bookmarks" aria-selected="false">Bookmarks</button>
+          <button type="button" role="tab" data-panel-tab="highlights" aria-selected="false">Highlights</button>
+        </div>
+        <button id="side-panel-close" type="button" class="ghost-button" aria-label="Close book panel">Close</button>
+      </div>
+      <section id="panel-contents" class="panel-page" role="tabpanel">
+        <div id="toc-list"></div>
+        <div id="thumbnail-section" hidden>
+          <h3>Pages</h3>
+          <div id="thumbnail-grid" class="thumbnail-grid"></div>
+        </div>
+      </section>
+      <section id="panel-search" class="panel-page" role="tabpanel" hidden>
+        <form id="search-form" class="search-form">
+          <input id="book-search-input" type="search" placeholder="Search in this book" aria-label="Search in this book">
+          <button type="submit">Search</button>
+        </form>
+        <p id="search-status" class="panel-note" role="status"></p>
+        <div id="search-results"></div>
+      </section>
+      <section id="panel-bookmarks" class="panel-page" role="tabpanel" hidden>
+        <button id="add-bookmark-button" type="button">Bookmark this place</button>
+        <div id="bookmark-list"></div>
+      </section>
+      <section id="panel-highlights" class="panel-page" role="tabpanel" hidden>
+        <div id="highlight-list"></div>
+        <div id="repair-section" hidden>
+          <h3>Needs repair</h3>
+          <p class="panel-note">These notes are kept, but their anchors could not be matched in this copy of the book.</p>
+          <div id="repair-list"></div>
+        </div>
+      </section>
+    </aside>
+    <div id="selection-popup" class="selection-popup" role="toolbar" aria-label="Selection actions" hidden>
+      <div class="selection-colors" id="selection-colors" aria-label="Highlight color"></div>
+      <button type="button" data-selection-action="highlight">Highlight</button>
+      <button type="button" data-selection-action="note">Note</button>
+      <button type="button" data-selection-action="copy">Copy</button>
+      <button type="button" data-selection-action="search">Search</button>
+    </div>
     <section id="reader-settings" class="reader-settings" aria-label="Reading settings" hidden>
       <h2>Reading settings</h2>
       <div class="setting-row">
@@ -126,6 +216,29 @@
           <option value="dark">Dark</option>
         </select>
       </label>
+      <div id="pdf-settings" hidden>
+        <label class="setting-row">PDF zoom
+          <select id="setting-pdf-zoom">
+            <option value="fit-width">Fit width</option>
+            <option value="fit-page">Fit page</option>
+            <option value="custom">Custom</option>
+          </select>
+        </label>
+        <div class="setting-row"><span>Zoom level</span>
+          <div class="setting-controls">
+            <button id="pdf-zoom-out" type="button" class="ghost-button" aria-label="Zoom out">-</button>
+            <span id="pdf-zoom-label">100%</span>
+            <button id="pdf-zoom-in" type="button" class="ghost-button" aria-label="Zoom in">+</button>
+          </div>
+        </div>
+      </div>
+      <label id="cbz-settings" class="setting-row" hidden>Comic pages
+        <select id="setting-cbz-spread">
+          <option value="auto">Spread on wide screens</option>
+          <option value="single">Single page</option>
+          <option value="spread">Always spread</option>
+        </select>
+      </label>
       <p class="setting-note">Settings are remembered for this book.</p>
       <div class="setting-actions">
         <button id="setting-make-default" type="button" class="ghost-button">Use as default for new books</button>
@@ -139,6 +252,7 @@
         <span id="reader-position"></span>
       </div>
       <div class="reader-tools">
+        <button id="bookmark-button" type="button" class="ghost-button" aria-label="Bookmark this place">Bookmark</button>
         <button id="toc-button" type="button" class="ghost-button" aria-expanded="false">Contents</button>
         <button id="settings-button" type="button" class="ghost-button" aria-expanded="false" aria-label="Reading settings">Aa</button>
       </div>
@@ -185,6 +299,8 @@
     </label>
     <div class="dialog-actions">
       <button id="book-save" type="button">Save edits</button>
+      <button id="book-export-json" type="button">Export JSON</button>
+      <button id="book-export-markdown" type="button">Export notes</button>
       <button id="book-remove" type="button" class="danger-button">Remove book</button>
       <button value="close">Close</button>
     </div>
@@ -197,7 +313,7 @@
     <p id="remove-text"></p>
     <label class="check-row">
       <input id="keep-state" type="checkbox" checked>
-      Keep reading state (progress and your metadata edits), so reimporting the same file restores them
+      Keep reading state (progress, notes, bookmarks, and your metadata edits), so reimporting the same file restores them
     </label>
     <div class="dialog-actions">
       <button id="remove-confirm" type="button" class="danger-button">Remove</button>
@@ -206,11 +322,74 @@
   </form>
 </dialog>
 
+<dialog id="note-dialog">
+  <form method="dialog" class="dialog-card">
+    <h2 id="note-dialog-title">Add note</h2>
+    <blockquote id="note-quote"></blockquote>
+    <label>Note
+      <textarea id="note-text" rows="5"></textarea>
+    </label>
+    <label>Color
+      <select id="note-color"></select>
+    </label>
+    <div class="dialog-actions">
+      <button id="note-save" type="button">Save note</button>
+      <button value="close">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="shortcuts-dialog">
+  <form method="dialog" class="dialog-card">
+    <h2>Keyboard shortcuts</h2>
+    <table class="storage-table">
+      <tr><th>Right arrow or Space</th><td>Next page</td></tr>
+      <tr><th>Left arrow</th><td>Previous page</td></tr>
+      <tr><th>C</th><td>Contents panel</td></tr>
+      <tr><th>/</th><td>Search in book</td></tr>
+      <tr><th>B</th><td>Bookmark this place</td></tr>
+      <tr><th>T</th><td>Cycle Light, Dark, Auto theme</td></tr>
+      <tr><th>?</th><td>This shortcuts dialog</td></tr>
+      <tr><th>Escape</th><td>Close panel, then back to library</td></tr>
+    </table>
+    <div class="dialog-actions"><button value="close">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="export-dialog">
+  <form method="dialog" class="dialog-card">
+    <h2>Export reading state</h2>
+    <p>JSON is the restore format: progress, bookmarks, highlights, notes, metadata edits, and reader settings for the whole library. Book files are not included, so keep your originals.</p>
+    <p>Markdown is the readable copy: title, author, chapter, quote, note, and progress for each annotation.</p>
+    <div class="dialog-actions">
+      <button id="export-dialog-json" type="button">Download JSON</button>
+      <button id="export-dialog-markdown" type="button">Download Markdown</button>
+      <button value="close">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="merge-dialog">
+  <form method="dialog" class="dialog-card">
+    <h2>State import report</h2>
+    <div id="merge-report"></div>
+    <div class="dialog-actions"><button value="close">Close</button></div>
+  </form>
+</dialog>
+
+<div id="context-menu" class="context-menu" role="menu" hidden>
+  <button type="button" data-context-action="open">Open</button>
+  <button type="button" data-context-action="details">Details</button>
+  <button type="button" data-context-action="export-json">Export book state JSON</button>
+  <button type="button" data-context-action="export-markdown">Export book notes Markdown</button>
+  <button type="button" data-context-action="remove">Remove</button>
+</div>
+
 <footer class="site-footer">
-  <span>Local-First Ebook Reader v0.1.1. EPUB only in this version; PDF and CBZ land in v0.2.</span>
+  <span>Local-First Ebook Reader v0.2.0. EPUB, PDF, and CBZ, with portable notes and reading state.</span>
   <a href="https://github.com/enonymous1/local-first-ebook-reader" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
 </footer>
 
-<script type="module" src="js/app.js?v=0.1.1"></script>
+<script type="module" src="js/app.js?v=0.2.0"></script>
 </body>
 </html>

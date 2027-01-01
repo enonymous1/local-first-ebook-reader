@@ -225,6 +225,15 @@ export function sanitizeChapterHtml(html) {
   return { html: out, blockedRemote };
 }
 
+export function htmlToText(html) {
+  return decodeEntities(
+    String(html || '')
+      .replace(/<script\b[\s\S]*?<\/script\s*>/gi, ' ')
+      .replace(/<style\b[\s\S]*?<\/style\s*>/gi, ' ')
+      .replace(/<[^>]+>/g, ' '),
+  ).replace(/\s+/g, ' ').trim();
+}
+
 export function extractBody(html) {
   const match = /<body\b[^>]*>([\s\S]*?)<\/body\s*>/i.exec(html);
   return match ? match[1] : String(html || '');
@@ -327,6 +336,34 @@ export class EpubBook {
     const doc = '<!doctype html><html><head><meta charset="utf-8">' +
       `<style>${themeCss}\n${bookCss}</style></head><body>${body}</body></html>`;
     return { doc, blockedRemote, href: item.href };
+  }
+
+  async chapterText(index) {
+    const item = this.spine[index];
+    if (!item) return '';
+    const entry = this.entries.get(item.href);
+    if (!entry) return '';
+    const raw = new TextDecoder().decode(await extractEntry(this.buffer, entry));
+    return htmlToText(extractBody(raw));
+  }
+
+  async textSections() {
+    const labels = new Map();
+    for (const entry of this.toc) {
+      const index = this.spineIndexForHref(entry.href);
+      if (!labels.has(index)) labels.set(index, entry.label);
+    }
+    const sections = [];
+    for (let index = 0; index < this.spine.length; index += 1) {
+      sections.push({
+        label: labels.get(index) || `Section ${index + 1}`,
+        href: this.spine[index].href,
+        spineIndex: index,
+        page: null,
+        text: await this.chapterText(index),
+      });
+    }
+    return sections;
   }
 
   revokeBlobs() {

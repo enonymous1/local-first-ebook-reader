@@ -1,38 +1,65 @@
 # AGENTS.md: local-first-ebook-reader
 
 Delta notes for this repo. Justin pushes and deploys; deliver a push zip
-plus delivery note. Private until v0.4 by his pick.
+plus delivery note. The GitHub repo is public; Pages is not enabled until
+Justin picks deployment.
 
-- Static site, no build step, no dependencies, vanilla JS modules.
-  Gate: `npm run gate` (syntax check plus Node tests), unpiped, on the
-  exact tree being delivered. Serve locally with `npm run serve`.
+- Static site, no build step, vanilla JS modules. Gate: `npm run gate`
+  (syntax check plus Node tests), unpiped, on the exact tree being
+  delivered. Serve locally with `npm run serve`.
 - Identity is SHA-256 of file bytes. Filename is an attribute, never
   identity. Reimport of known bytes is a no-op. Imports never overwrite
-  the metadata overlay (hand-edited title, author, series).
-- Storage split: Cache Storage holds the app shell only, OPFS holds book
-  bytes and covers, IndexedDB holds records, overlay, and progress.
+  the metadata overlay, annotations, progress, or reader settings.
+- Storage split: Cache Storage holds the app shell and vendored PDF.js
+  assets only, OPFS holds book bytes and covers, IndexedDB holds records,
+  overlay, progress, settings, annotations, and cached search indexes.
   Never put book bytes in Cache Storage. The health panel must always
   show usage, quota, persisted status, and per-book bytes.
-- EPUB content is untrusted: sandboxed iframe without allow-scripts,
-  strict CSP, remote resources blocked by default, archive limits on.
-  Do not weaken the sanitizer or CSP to make a book render.
+- EPUB engine is first-party by Justin's decision. Do not replace it with
+  foliate-js without a new pick. EPUB content is untrusted: sandboxed
+  iframe without allow-scripts, strict CSP, remote resources blocked by
+  default, archive limits on. Do not weaken the sanitizer or CSP to make
+  a book render.
+- PDF uses vendored Mozilla PDF.js 6.5.438 under
+  `vendor/pdfjs-6.5.438/`, Apache-2.0 license and `assets.json` included.
+  No CDN. PDF scripting and XFA stay disabled. CSP carries
+  `wasm-unsafe-eval` only for PDF.js WebAssembly decoders; do not add
+  general `unsafe-eval`.
+- CBZ uses the first-party zip reader. CBR is a different archive format
+  and gets an honest refusal, not a CBZ label.
+- Annotations share one record shape across formats: id, book SHA-256,
+  kind, quote, prefix, suffix, anchor, note, color, created, updated.
+  EPUB anchors carry spine href, fraction, progression, chapter, and quote
+  context. PDF anchors carry page and normalized rectangles. Unmatchable
+  annotations go to the repair list; never silently drop or move them.
+- State export excludes book bytes. JSON import merges by annotation id
+  and progress timestamp, reports added, updated, skipped, and conflicts,
+  and existing hand-typed overlay values win conflicts.
+- Database is v3. Migrations add stores and preserve existing records;
+  v0.1.1 libraries must upgrade with books, overlay, progress, and
+  settings intact.
 - No analytics, no third-party requests at runtime. Vendor everything.
-- Cache-busting: every shipped JS/CSS/icon/manifest reference carries
-  `?v=<version>`, including module imports and the service worker shell
-  list. Bump the version in package.json, js/model.js, sw.js, index.html,
-  and the manifest together. Guard tests enforce this.
+- Cache-busting: every shipped first-party JS/CSS/icon/manifest reference
+  carries `?v=<version>`, including module imports and the service worker
+  shell list. Vendored PDF.js is explicitly versioned by directory and
+  precached from its asset manifest. Bump package.json, js/model.js,
+  sw.js, index.html, and the manifest together. Guard tests enforce this.
 - Light/Dark/Auto one-icon picker, Auto default, stored value is the
   mode. One palette: warm paper light, deep slate dark, amber accent.
   Thin themed scrollbars with stable gutter. External links new tab with
-  noopener. No em dashes in code, copy, or docs.
+  noopener. No em dashes in first-party code, copy, or docs. Vendored
+  release files are not edited to satisfy first-party copy guards.
 - Destructive actions name what will go and confirm. Removing a book
   offers keep-reading-state.
-- Reader settings are per book (IndexedDB `settings` store, DB v2) over a
-  global default in localStorage; invalid fields fall back cleanly.
-  Sepia is a reader page theme only; the app theme stays Light/Dark/Auto.
-- Honest scope in copy: v0.1.x is EPUB only. PDF/CBZ import gets a not-yet
-  message. Do not claim Android share target, file handlers, or
-  screen-off TTS until device-verified; label unverified claims.
-- Milestones: v0.2 PDF/CBZ, search, annotations, export/import.
-  v0.3 share target, file handlers, directory handles. v0.4 hardening
-  and public deploy decision. One combined commit per milestone.
+- Reader settings are per book over a global default; invalid fields fall
+  back cleanly. Sepia is a reader page theme only; the app theme stays
+  Light/Dark/Auto.
+- Honest scope in copy: v0.2 reads DRM-free EPUB, PDF, and CBZ. Scanned
+  PDF pages with no text layer disable search, selection, and highlight
+  with a visible label. Do not claim Android share target, file handlers,
+  screen-off TTS, Safari/Firefox parity, or real-device install behavior
+  until device-verified; label unverified claims.
+- Milestones: v0.2 PDF/CBZ, search, annotations, export/import, Tier 2
+  library and panel UI. v0.3 share target, file handlers, directory
+  handles, duplicate and repair UI. v0.4 hardening and public deploy
+  decision. One combined commit per milestone.

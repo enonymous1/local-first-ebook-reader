@@ -8,7 +8,7 @@ const TEXT_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.md', '.json', '.web
 
 function textFiles(dir, out = []) {
   for (const name of readdirSync(dir)) {
-    if (name === '.git' || name === 'node_modules') continue;
+    if (name === '.git' || name === 'node_modules' || name === 'vendor') continue;
     const path = join(dir, name);
     if (statSync(path).isDirectory()) textFiles(path, out);
     else if (TEXT_EXTS.has(extname(name))) out.push(path);
@@ -27,15 +27,15 @@ test('no em dashes anywhere in shipped text', () => {
 test('every shipped JS/CSS asset reference carries the version query', () => {
   const html = read('index.html');
   for (const match of html.matchAll(/(?:src|href)="((?:js|css|icons)\/[^"]+)"/g)) {
-    assert.match(match[1], /\?v=0\.1\.1$/, `unversioned asset in index.html: ${match[1]}`);
+    assert.match(match[1], /\?v=0\.2\.0$/, `unversioned asset in index.html: ${match[1]}`);
   }
   const app = read('js/app.js');
   for (const match of app.matchAll(/from '(\.\/[^']+)'/g)) {
-    assert.match(match[1], /\?v=0\.1\.1$/, `unversioned import in app.js: ${match[1]}`);
+    assert.match(match[1], /\?v=0\.2\.0$/, `unversioned import in app.js: ${match[1]}`);
   }
   const sw = read('sw.js');
-  assert.match(sw, /const VERSION = '0\.1\.1'/);
-  for (const asset of ['css/app.css', 'js/app.js', 'js/model.js', 'js/epub.js', 'js/db.js', 'js/theme.js']) {
+  assert.match(sw, /const VERSION = '0\.2\.0'/);
+  for (const asset of ['css/app.css', 'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/theme.js']) {
     assert.ok(sw.includes(asset), `service worker shell misses ${asset}`);
   }
 });
@@ -54,7 +54,7 @@ test('strict CSP present, no analytics, no third-party origins in shell', () => 
   assert.match(html, /default-src 'self'/);
   assert.match(html, /object-src 'none'/);
   assert.match(html, /connect-src 'self'/);
-  const shell = ['index.html', 'js/app.js', 'js/epub.js', 'js/db.js', 'js/model.js', 'js/theme.js', 'sw.js']
+  const shell = ['index.html', 'js/app.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/model.js', 'js/theme.js', 'sw.js']
     .map(read).join('\n');
   for (const banned of ['google-analytics', 'googletagmanager', 'posthog', 'plausible', 'cloudflareinsights']) {
     assert.ok(!shell.toLowerCase().includes(banned), `analytics marker found: ${banned}`);
@@ -78,19 +78,19 @@ test('manifest is installable shaped and honest about scope', () => {
   assert.equal(manifest.display, 'standalone');
   assert.ok(manifest.icons.some((i) => i.sizes === '512x512'));
   assert.ok(manifest.icons.some((i) => i.sizes === '192x192'));
-  // v0.1 declares no share target or file handlers; those land in v0.3.
+  // v0.2 still declares no share target or file handlers; those land in v0.3.
   assert.equal(manifest.share_target, undefined);
   assert.equal(manifest.file_handlers, undefined);
 });
 
 test('version agrees across package, model, and service worker', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.version, '0.1.1');
-  assert.match(read('js/model.js'), /APP_VERSION = '0\.1\.1'/);
-  assert.match(read('index.html'), /v0\.1\.1/);
+  assert.equal(pkg.version, '0.2.0');
+  assert.match(read('js/model.js'), /APP_VERSION = '0\.2\.0'/);
+  assert.match(read('index.html'), /v0\.2\.0/);
 });
 
-test('v0.1.1 polish guards: focus rings, touch targets, immersive reader', () => {
+test('v0.2.0 polish guards: focus rings, touch targets, immersive reader', () => {
   const css = read('css/app.css');
   assert.match(css, /:focus-visible/);
   assert.match(css, /prefers-reduced-motion/);
@@ -109,4 +109,33 @@ test('v0.1.1 polish guards: focus rings, touch targets, immersive reader', () =>
   const reader = html.slice(html.indexOf('id="reader-view"'));
   assert.ok(!reader.includes('tagline'));
   assert.match(reader, /id="settings-button"[^>]*aria-label="Reading settings"/);
+});
+
+
+test('v0.2 guards: PDF.js vendored, CSP documented, panel and state UI present', () => {
+  const html = read('index.html');
+  assert.match(html, /wasm-unsafe-eval/);
+  assert.match(html, /id="continue-section"/);
+  assert.match(html, /id="sort-select"/);
+  assert.match(html, /data-status-filter="reading"/);
+  assert.match(html, /id="side-panel"/);
+  assert.match(html, /data-panel-tab="highlights"/);
+  assert.match(html, /id="selection-popup"/);
+  assert.match(html, /id="export-state-button"/);
+  assert.match(html, /id="export-dialog"/);
+  assert.match(html, /id="state-input"/);
+  assert.match(html, /id="shortcuts-dialog"/);
+  const pdf = read('js/pdf.js');
+  assert.match(pdf, /vendor\/pdfjs-6\.5\.438/);
+  assert.match(pdf, /pdf\.worker\.min\.mjs\?v=0\.2\.0/);
+  assert.match(pdf, /enableXfa: false/);
+  assert.match(pdf, /isEvalSupported: false/);
+  const manifest = JSON.parse(read('vendor/pdfjs-6.5.438/assets.json'));
+  assert.equal(manifest.version, '6.5.438');
+  assert.equal(manifest.license, 'Apache-2.0');
+  assert.ok(manifest.assets.includes('vendor/pdfjs-6.5.438/lib/pdf.min.mjs'));
+  assert.ok(manifest.assets.includes('vendor/pdfjs-6.5.438/lib/pdf.worker.min.mjs'));
+  assert.ok(manifest.assets.includes('vendor/pdfjs-6.5.438/LICENSE'));
+  const sw = read('sw.js');
+  assert.match(sw, /vendor\/pdfjs-6\.5\.438\/assets\.json/);
 });
