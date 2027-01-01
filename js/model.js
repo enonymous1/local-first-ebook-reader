@@ -1,7 +1,7 @@
 // Pure model logic: identity, import decisions, metadata overlay, progress.
 // No DOM, no storage. Unit tested in tests/model.test.mjs.
 
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.5.0';
 
 export async function sha256Hex(buffer) {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer);
@@ -55,16 +55,24 @@ export function displayMetadata(record, overlay) {
 
 // Overlay edits are the only writer of the overlay. Imports never call this,
 // so a reimport cannot overwrite hand-typed title, author, or series.
-export function applyOverlayEdit(overlay, edits, nowIso) {
-  const next = { ...(overlay || {}) };
+export function applyOverlayEdit(overlay, edits, nowIso, deviceLabel = '') {
+  const next = { ...(overlay || {}), fieldMeta: { ...(overlay?.fieldMeta || {}) } };
   for (const field of ['title', 'author', 'series']) {
     if (field in edits) {
       const value = cleanText(edits[field]);
       if (value) next[field] = value;
       else delete next[field];
+      // Per-field stamps let sync merge title, author, and series
+      // independently, including a deliberate clear on one device.
+      next.fieldMeta[field] = {
+        updatedAt: nowIso,
+        deviceLabel: cleanText(deviceLabel, 80) || next.deviceLabel || 'this device',
+        deleted: !value,
+      };
     }
   }
   next.updatedAt = nowIso;
+  if (deviceLabel) next.deviceLabel = cleanText(deviceLabel, 80);
   return next;
 }
 
@@ -311,17 +319,18 @@ export function sanitizeAnnotation(raw) {
     color: colorIds.includes(raw.color) ? raw.color : 'yellow',
     created,
     updated,
+    deviceLabel: cleanText(raw.deviceLabel, 80) || 'this device',
   };
 }
 
 export function createAnnotation({
   id, book, kind = 'highlight', quote = '', prefix = '', suffix = '',
-  anchor = {}, note = '', color = 'yellow', nowIso,
+  anchor = {}, note = '', color = 'yellow', nowIso, deviceLabel = '',
 }) {
   const record = sanitizeAnnotation({
     id: id || globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`,
     book, kind, quote, prefix, suffix, anchor, note, color,
-    created: nowIso, updated: nowIso,
+    created: nowIso, updated: nowIso, deviceLabel,
   });
   if (!record) throw new Error('annotation: bad book hash');
   return record;
@@ -384,8 +393,9 @@ export function libraryView(books, overlays, progress, {
     record,
     meta: displayMetadata(record, overlayMap.get(record.sha256)),
     progress: progressMap.get(record.sha256) || null,
-  })).filter(({ meta, progress: item }) => {
+  })).filter(({ record, meta, progress: item }) => {
     const progression = item?.progression || 0;
+    if (status === 'remote' && record.storage !== 'state-only') return false;
     if (status === 'reading' && !(progression > 0 && progression < 0.995)) return false;
     if (status === 'finished' && progression < 0.995) return false;
     if (status === 'unread' && progression > 0) return false;
@@ -404,7 +414,10 @@ export function libraryView(books, overlays, progress, {
 }
 
 export function continueReading(books, overlays, progress, limit = 8) {
+  // State-only books keep their progress in the grid, but they cannot be
+  // continued until the file is imported on this device.
   return libraryView(books, overlays, progress, { sort: 'recent', status: 'reading' })
+    .filter((row) => row.record.storage !== 'state-only')
     .slice(0, limit);
 }
 
@@ -599,6 +612,7 @@ export function databaseMigrationPlan(oldVersion) {
   if (oldVersion < 2) stores.push('settings');
   if (oldVersion < 3) stores.push('annotations', 'searchIndex');
   if (oldVersion < 4) stores.push('inbox', 'handles');
+  if (oldVersion < 5) stores.push('tombstones', 'syncMeta');
   return stores;
 }
 

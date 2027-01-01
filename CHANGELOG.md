@@ -1,5 +1,39 @@
 # Changelog
 
+## v0.5.0 (2027-01-01)
+
+File-based sync, the first post-MVP milestone. No server, no account,
+no network transport: reading state moves as a JSON bundle file or
+through a folder your own file-sync tool already shares.
+
+- Sync bundle schema v1: books by content hash with metadata snapshot
+  and overlay, progress, annotations, deletion tombstones (90 day
+  retention), per-book and global reader settings, theme mode, device
+  label, and library id. Book files never travel in the bundle.
+- Pure merge engine (`js/sync.js`) with a named report after every run:
+  per-record last-writer-wins, furthest progress inside a 15 minute
+  window, annotations by id with same-id conflicts named, tombstone
+  versus edit in both directions, overlay and settings merged per
+  field so hand-typed values are never silently overwritten, future
+  timestamps beyond 24 hours clamped and named, deterministic and
+  idempotent (the same bundle twice changes nothing the second time).
+- Transports: sync folder where File System Access exists (read,
+  merge, write back; auto-sync on open and close only after a first
+  manual success, report one tap away) and bundle file export/import
+  everywhere, including drag and drop. Legacy v0.4 state exports still
+  import through the same merge engine.
+- On another device library state: books known from a bundle without
+  local bytes show size, format, and progress with a plain label;
+  importing the file fills them in place by hash, preserving progress
+  and notes. Removing such a record is a state delete with a tombstone.
+- Deletion tombstones wired into remove-book and delete-annotation.
+  Keeping reading state on removal leaves the book listed as on another
+  device; removing state syncs the deletion.
+- Database v5 adds tombstones and sync metadata; v0.4 libraries upgrade
+  with books, overlay, progress, and settings intact.
+- Shell budget raised from 240 KB to 288 KB for the merge engine and
+  sync UI, guard-tested.
+
 ## v0.4.0 (2027-01-01)
 
 Hardening, the final MVP milestone.

@@ -1,7 +1,7 @@
 // CBZ support built on the first-party zip reader. A CBZ is a zip of page
 // images, optionally with ComicInfo.xml metadata. CBR is a different
 // archive format and is refused honestly by classifyFile.
-import { parseZipEntries, extractEntry } from './epub.js?v=0.4.0';
+import { parseZipEntries, extractEntry } from './epub.js?v=0.5.0';
 
 const IMAGE_TYPES = new Map([
   ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['png', 'image/png'],

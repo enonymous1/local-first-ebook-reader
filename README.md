@@ -7,7 +7,7 @@ already own. No account, no upload, no analytics, no third-party requests.
 Books are copied into browser storage on your device, identified by SHA-256
 content hash, so renaming a file never loses your place, notes, or edits.
 
-Version 0.4.0. EPUB is reflowable or fixed layout page by page. PDF uses
+Version 0.5.0. EPUB is reflowable or fixed layout page by page. PDF uses
 vendored PDF.js with outline, thumbnails, zoom, text selection, search, and
 highlights where a text layer exists. Scanned PDFs are labeled as having no
 text layer, with search, selection, and highlighting honestly unavailable on
@@ -51,6 +51,12 @@ wide screens.
   notes as Markdown with title, author, chapter, quote, note, and progress.
   JSON import merges by identity and timestamp and reports added, updated,
   skipped, and named conflicts. Existing metadata edits win conflicts.
+- File-based sync between your devices, with no server and no account:
+  a JSON bundle (books by content hash, progress, notes, edits, settings,
+  and deletions) moves through a folder your file-sync tool already
+  shares, or as a file you export and import by hand. Books known from
+  another device list as On another device until you import the file
+  here, then their progress and notes attach by hash. See Sync, exactly.
 - EPUB typography per book over a global default: text size, font family,
   line height, margins, alignment, and page theme. Sepia is a reader page
   theme only; the app theme stays Light, Dark, or Auto, with Auto default
@@ -69,22 +75,25 @@ wide screens.
 
 ## Screenshots
 
-Seeded with the generated test corpus, headless Chromium, v0.4.0.
+Seeded with the generated test corpus, headless Chromium, v0.5.0.
 Screenshots open full-size.
 
 | Library, light | Library, dark |
 | --- | --- |
-| [![Library in light theme](docs/screenshots/library-light-desktop-v040.png)](docs/screenshots/library-light-desktop-v040.png) | [![Library in dark theme](docs/screenshots/library-dark-desktop-v040.png)](docs/screenshots/library-dark-desktop-v040.png) |
+| [![Library in light theme](docs/screenshots/library-light-desktop-v050.png)](docs/screenshots/library-light-desktop-v050.png) | [![Library in dark theme](docs/screenshots/library-dark-desktop-v050.png)](docs/screenshots/library-dark-desktop-v050.png) |
 | Reader, light | Reader, dark |
-| [![Reader in light theme](docs/screenshots/reader-light-desktop-v040.png)](docs/screenshots/reader-light-desktop-v040.png) | [![Reader in dark theme](docs/screenshots/reader-dark-desktop-v040.png)](docs/screenshots/reader-dark-desktop-v040.png) |
+| [![Reader in light theme](docs/screenshots/reader-light-desktop-v050.png)](docs/screenshots/reader-light-desktop-v050.png) | [![Reader in dark theme](docs/screenshots/reader-dark-desktop-v050.png)](docs/screenshots/reader-dark-desktop-v050.png) |
 | Library, mobile | Reader, mobile |
-| [![Library on a mobile viewport](docs/screenshots/library-light-mobile-v040.png)](docs/screenshots/library-light-mobile-v040.png) | [![Reader on a mobile viewport](docs/screenshots/reader-light-mobile-v040.png)](docs/screenshots/reader-light-mobile-v040.png) |
+| [![Library on a mobile viewport](docs/screenshots/library-light-mobile-v050.png)](docs/screenshots/library-light-mobile-v050.png) | [![Reader on a mobile viewport](docs/screenshots/reader-light-mobile-v050.png)](docs/screenshots/reader-light-mobile-v050.png) |
 | PDF reader | CBZ reader |
-| [![PDF reader](docs/screenshots/pdf-reader-v040.png)](docs/screenshots/pdf-reader-v040.png) | [![CBZ reader](docs/screenshots/cbz-reader-v040.png)](docs/screenshots/cbz-reader-v040.png) |
+| [![PDF reader](docs/screenshots/pdf-reader-v050.png)](docs/screenshots/pdf-reader-v050.png) | [![CBZ reader](docs/screenshots/cbz-reader-v050.png)](docs/screenshots/cbz-reader-v050.png) |
 | Search panel | Highlights panel |
-| [![Search panel](docs/screenshots/search-panel-v040.png)](docs/screenshots/search-panel-v040.png) | [![Highlights panel](docs/screenshots/highlights-panel-v040.png)](docs/screenshots/highlights-panel-v040.png) |
+| [![Search panel](docs/screenshots/search-panel-v050.png)](docs/screenshots/search-panel-v050.png) | [![Highlights panel](docs/screenshots/highlights-panel-v050.png)](docs/screenshots/highlights-panel-v050.png) |
 
-More states: [storage health in dark theme](docs/screenshots/storage-dark-desktop-v040.png).
+More states: [sync dialog](docs/screenshots/sync-dialog-v050.png),
+[sync merge report](docs/screenshots/merge-report-v050.png),
+[on another device card](docs/screenshots/on-another-device-v050.png),
+[storage health in dark theme](docs/screenshots/storage-dark-desktop-v050.png).
 
 ## Platform integration, exactly
 
@@ -103,13 +112,53 @@ More states: [storage health in dark theme](docs/screenshots/storage-dark-deskto
   verified in headless Chromium with simulated share POSTs, launch
   parameters, and directory handles.
 
+## Sync, exactly
+
+v0.5 sync is file-based only. There is no sync server, no account, and
+no network transport in the app; WebDAV, S3, and OPDS are later
+milestones, not built yet.
+
+- The bundle is one JSON file, `local-first-ebook-reader-sync.json`:
+  books by SHA-256 with a metadata snapshot and your metadata overlay,
+  progress with device label, bookmarks, highlights, and notes,
+  deletion tombstones kept 90 days, per-book and global reader settings,
+  theme mode, your device label, and a library id. Book files are not
+  in the bundle, ever.
+- Sync folder (Chromium, where File System Access exists): pick a
+  folder your own file-sync tool already shares, for example Syncthing
+  or a cloud-drive folder. Sync reads the bundle there, merges it, and
+  writes the merged bundle back. After the first manual sync succeeds,
+  auto-sync runs when the app opens and when it closes (best effort on
+  close), only while folder permission is already granted. The report
+  from the last run stays in the Sync dialog.
+- Bundle file (every browser): export the bundle here, move it however
+  you like, import it on the other device by picker or drag and drop.
+  File sync is manual by nature: import merges, then export again to
+  carry the merged state back. Legacy v0.4 state exports import through
+  the same merge engine.
+- Merge rules: last writer wins per record; progress keeps the furthest
+  place when timestamps are within 15 minutes, so re-reading a page does
+  not rewind another device; annotations merge by id; a deletion beats
+  an older edit and a newer edit beats a deletion, named in the report
+  either way; metadata overlay and settings merge per field, so a
+  hand-typed title is never silently overwritten; timestamps more than
+  24 hours in the future are clamped and named. Merging the same bundle
+  twice changes nothing the second time, and every run ends with a
+  report naming additions, updates, deletions, and conflicts.
+- A book known from a bundle but without its file here lists as On
+  another device, with size, format, and progress. Importing the file
+  fills it in place by content hash. Removing that record deletes its
+  reading state and syncs the deletion; book files on other devices are
+  untouched.
+
 ## Storage and custody, plainly
 
 - Book bytes: OPFS (Origin Private File System), one file per content hash,
   plus extracted or rendered covers. If OPFS is unavailable, bytes fall back
   to an IndexedDB blob store and the storage panel says so.
 - Records: IndexedDB (library records, metadata overlay, progress, reader
-  settings, annotations, and cached search indexes).
+  settings, annotations, cached search indexes, sync tombstones, and
+  sync metadata).
 - App shell: Cache Storage, versioned, including vendored PDF.js assets.
   Book bytes never enter the cache.
 - State export excludes book bytes. Keep your original EPUB, PDF, and CBZ
@@ -143,13 +192,14 @@ outcome.
 
 Accessibility: axe-core reports zero violations across library, reader,
 search panel, storage dialog, and shortcuts dialog in light and dark
-themes (headless Chromium, v0.4.0). Dialogs are labelled, focus is
+themes (headless Chromium, v0.5.0). Dialogs are labelled, focus is
 visible, and the full import-to-reading flow is keyboard reachable.
 Real assistive technology is not yet device-verified.
 
 Performance budget: the first-party shell (HTML, CSS, JS, service worker,
-manifest, excluding vendored PDF.js) stays under 240 KB uncompressed,
-guard-tested. It is about 219 KB at v0.4.0.
+manifest, excluding vendored PDF.js) stays under 288 KB uncompressed,
+guard-tested. It is about 273 KB at v0.5.0; the budget grew from 240 KB
+for the sync merge engine and sync UI.
 
 PDF rendering uses Mozilla PDF.js 6.5.438, vendored under
 `vendor/pdfjs-6.5.438/` with its Apache-2.0 license and asset manifest. No
@@ -190,6 +240,9 @@ npm run gate   # syntax check plus the full Node test suite
 
 Tests cover hash identity, import dedupe, metadata overlay preservation,
 progress and annotation record shapes, state export and merge conflicts,
+sync bundle shape and merge rules (idempotence, tombstone versus edit,
+progress window boundary, future-timestamp clamp, per-field overlay and
+settings, legacy state import),
 search sections, library sort and filters, storage warnings, share target
 and file handler shapes, directory import planning, update version logic,
 repair re-anchoring, CBZ page order and ComicInfo parsing, database
@@ -202,10 +255,12 @@ budget, Pages staging exclusions, and vendored PDF.js assets.
 
 The MVP spec is complete at v0.4.0: library and EPUB reading (v0.1),
 PDF, CBZ, search, annotations, and portable state (v0.2), platform
-integration (v0.3), and hardening (v0.4). See [CHANGELOG.md](CHANGELOG.md).
+integration (v0.3), and hardening (v0.4). File-based sync shipped at
+v0.5.0. See [CHANGELOG.md](CHANGELOG.md).
 
-Sync and OPDS are post-MVP options, not yet built. Accounts, bookstore,
-DRM, recommendations, and conversion are out of scope.
+WebDAV and S3 sync transports and OPDS are later milestones, not yet
+built. Accounts, bookstore, DRM, recommendations, and conversion are
+out of scope.
 
 ## License
 

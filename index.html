@@ -7,10 +7,10 @@
 <meta name="description" content="Read your own DRM-free EPUB, PDF, and CBZ files in the browser. No account, no upload, no analytics. Books and reading state stay in browser storage on your device.">
 <meta name="theme-color" content="#faf6ee">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: about:; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; worker-src 'self'">
-<link rel="manifest" href="manifest.webmanifest?v=0.4.0">
-<link rel="icon" href="icons/icon-192.png?v=0.4.0" type="image/png">
-<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.4.0">
-<link rel="stylesheet" href="css/app.css?v=0.4.0">
+<link rel="manifest" href="manifest.webmanifest?v=0.5.0">
+<link rel="icon" href="icons/icon-192.png?v=0.5.0" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.5.0">
+<link rel="stylesheet" href="css/app.css?v=0.5.0">
 </head>
 <body>
 <header class="topbar">
@@ -42,7 +42,7 @@
   <section class="toolbar" aria-label="Library tools">
     <label class="import-button">
       Import books
-      <input id="file-input" type="file" accept=".epub,application/epub+zip,.pdf,application/pdf,.cbz,application/vnd.comicbook+zip" multiple hidden>
+      <input id="file-input" type="file" accept=".epub,application/epub+zip,.pdf,application/pdf,.cbz,application/vnd.comicbook+zip,.json,application/json" multiple hidden>
     </label>
     <button id="folder-button" type="button" class="ghost-button">Import folder</button>
     <input id="folder-input" type="file" webkitdirectory hidden>
@@ -67,8 +67,10 @@
       <button type="button" data-status-filter="reading" aria-pressed="false">Reading</button>
       <button type="button" data-status-filter="finished" aria-pressed="false">Finished</button>
       <button type="button" data-status-filter="unread" aria-pressed="false">Unread</button>
+      <button type="button" data-status-filter="remote" aria-pressed="false">On another device</button>
     </div>
     <div class="state-actions">
+      <button id="sync-button" type="button" class="ghost-button">Sync</button>
       <button id="export-state-button" type="button" class="ghost-button">Export state</button>
       <button id="export-markdown-button" type="button" class="ghost-button">Export notes</button>
       <label class="ghost-button file-button">Import state
@@ -338,7 +340,7 @@
   <form method="dialog" class="dialog-card">
     <h2 id="remove-dialog-title">Remove this book?</h2>
     <p id="remove-text"></p>
-    <label class="check-row">
+    <label class="check-row" id="keep-state-row">
       <input id="keep-state" type="checkbox" checked>
       Keep reading state (progress, notes, bookmarks, and your metadata edits), so reimporting the same file restores them
     </label>
@@ -396,9 +398,55 @@
   </form>
 </dialog>
 
+<dialog id="sync-dialog" aria-labelledby="sync-dialog-title">
+  <form method="dialog" class="dialog-card">
+    <h2 id="sync-dialog-title">Sync reading state</h2>
+    <p>File-based sync only: no server, no account, nothing uploaded. A small JSON bundle carries books by content hash, progress, bookmarks, highlights, notes, metadata edits, settings, and deletions. Book files are not included; a book known from another device shows as On another device until you import its file here.</p>
+    <label>This device label
+      <input id="sync-device-label" type="text" autocomplete="off" maxlength="80">
+    </label>
+    <p class="panel-note" id="sync-library-line"></p>
+    <p class="panel-note" id="sync-last-line">Not synced yet on this device.</p>
+    <div id="sync-report" class="sync-report" hidden></div>
+    <h3>Sync folder</h3>
+    <p class="panel-note" id="sync-folder-status">No sync folder chosen. In Chromium, pick a folder your file-sync tool already shares (for example Syncthing or a cloud-drive folder). The bundle file is read, merged, and written back there. Other browsers use bundle file export and import below.</p>
+    <label class="check-row">
+      <input id="sync-auto" type="checkbox" checked>
+      After the first manual folder sync, sync automatically when the app opens and when it closes (best effort on close). The report stays here.
+    </label>
+    <div class="dialog-actions sync-actions">
+      <button id="sync-folder-button" type="button">Choose sync folder</button>
+      <button id="sync-now-button" type="button">Sync folder now</button>
+      <button id="sync-folder-forget" type="button" class="ghost-button" hidden>Forget folder</button>
+    </div>
+    <h3>Bundle file</h3>
+    <p class="panel-note">Export a bundle file here, move it however you like, and import it on the other device. File sync is manual by nature: import merges, then export again to carry the merged state back.</p>
+    <div class="dialog-actions sync-actions">
+      <button id="sync-export-button" type="button">Export sync bundle</button>
+      <label class="ghost-button file-button">Import sync bundle
+        <input id="sync-import-input" type="file" accept=".json,application/json" hidden>
+      </label>
+      <button id="sync-device-save" type="button" class="ghost-button">Save device label</button>
+      <button value="close">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="missing-dialog" aria-labelledby="missing-dialog-title">
+  <form method="dialog" class="dialog-card">
+    <h2 id="missing-dialog-title">On another device</h2>
+    <p id="missing-text"></p>
+    <div class="dialog-actions">
+      <button id="missing-import" type="button">Import the file</button>
+      <button id="missing-details" type="button" class="ghost-button">Details</button>
+      <button value="close">Close</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="merge-dialog" aria-labelledby="merge-dialog-title">
   <form method="dialog" class="dialog-card">
-    <h2 id="merge-dialog-title">State import report</h2>
+    <h2 id="merge-dialog-title">Sync report</h2>
     <div id="merge-report"></div>
     <div class="dialog-actions"><button value="close">Close</button></div>
   </form>
@@ -413,10 +461,10 @@
 </div>
 
 <footer class="site-footer">
-  <span>Local-First Ebook Reader v0.4.0. EPUB, PDF, and CBZ, with portable notes and reading state. On Android, share a book file to the installed app to import it; desktop Chromium can open book files with the installed app.</span>
+  <span>Local-First Ebook Reader v0.5.0. EPUB, PDF, and CBZ, with portable notes and reading state. On Android, share a book file to the installed app to import it; desktop Chromium can open book files with the installed app.</span>
   <a href="https://github.com/enonymous1/local-first-ebook-reader" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
 </footer>
 
-<script type="module" src="js/app.js?v=0.4.0"></script>
+<script type="module" src="js/app.js?v=0.5.0"></script>
 </body>
 </html>

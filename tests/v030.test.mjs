@@ -44,11 +44,11 @@ test('service worker intercepts share POST and stashes to inbox, not cache', () 
   const sw = read('sw.js');
   assert.match(sw, /share-target/);
   assert.match(sw, /method === 'POST'/);
-  assert.match(sw, /indexedDB\.open\('local-first-ebook-reader', 4\)/);
+  assert.match(sw, /indexedDB\.open\('local-first-ebook-reader', 5\)/);
   assert.match(sw, /objectStore\('inbox'\)/);
   assert.match(sw, /Response\.redirect/);
   assert.match(sw, /GET_VERSION/);
-  assert.match(sw, /const VERSION = '0\.4\.0'/);
+  assert.match(sw, /const VERSION = '0\.5\.0'/);
 });
 
 test('share target path and file extraction', () => {
@@ -153,12 +153,14 @@ test('repair detection and quote re-anchor', () => {
     { kind: 'bookmark', quote: '', anchor: { spineIndex: 9 } }, sections, 2));
 });
 
-test('database v4 migration adds inbox and handles only', () => {
-  assert.deepEqual(databaseMigrationPlan(3), ['inbox', 'handles']);
-  assert.deepEqual(databaseMigrationPlan(4), []);
+test('database v5 migration adds tombstones and syncMeta only', () => {
+  assert.deepEqual(databaseMigrationPlan(3),
+    ['inbox', 'handles', 'tombstones', 'syncMeta']);
+  assert.deepEqual(databaseMigrationPlan(4), ['tombstones', 'syncMeta']);
+  assert.deepEqual(databaseMigrationPlan(5), []);
   assert.ok(databaseMigrationPlan(0).includes('inbox'));
   const db = read('js/db.js');
-  assert.match(db, /DB_VERSION = 4/);
+  assert.match(db, /DB_VERSION = 5/);
   assert.match(db, /createObjectStore\('inbox'/);
   assert.match(db, /createObjectStore\('handles'/);
 });

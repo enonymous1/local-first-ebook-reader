@@ -2,7 +2,7 @@
 // never in Cache Storage. Bump VERSION with every release; asset URLs in
 // the shell carry the same version as a cache-busting query.
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const CACHE = `lfer-shell-${VERSION}`;
 const ASSETS = [
   './',
@@ -16,6 +16,7 @@ const ASSETS = [
   `js/formats.js?v=${VERSION}`,
   `js/pdf.js?v=${VERSION}`,
   `js/platform.js?v=${VERSION}`,
+  `js/sync.js?v=${VERSION}`,
   `manifest.webmanifest?v=${VERSION}`,
   `icons/icon-192.png?v=${VERSION}`,
   `icons/icon-512.png?v=${VERSION}`,
@@ -61,7 +62,7 @@ self.addEventListener('message', (event) => {
 // through the normal hash-identity pipeline on load.
 function stashSharedFiles(files) {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open('local-first-ebook-reader', 4);
+    const open = indexedDB.open('local-first-ebook-reader', 5);
     open.onupgradeneeded = (event) => {
       const db = open.result;
       if (event.oldVersion < 1) {
@@ -79,6 +80,10 @@ function stashSharedFiles(files) {
       if (event.oldVersion < 4) {
         db.createObjectStore('inbox', { keyPath: 'id', autoIncrement: true });
         db.createObjectStore('handles', { keyPath: 'key' });
+      }
+      if (event.oldVersion < 5) {
+        db.createObjectStore('tombstones', { keyPath: 'key' });
+        db.createObjectStore('syncMeta', { keyPath: 'key' });
       }
     };
     open.onsuccess = () => {

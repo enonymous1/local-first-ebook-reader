@@ -7,10 +7,10 @@ let pdfjsPromise = null;
 
 export async function loadPdfJs() {
   if (!pdfjsPromise) {
-    pdfjsPromise = import(new URL('lib/pdf.min.mjs?v=0.4.0', VENDOR_BASE).href)
+    pdfjsPromise = import(new URL('lib/pdf.min.mjs?v=0.5.0', VENDOR_BASE).href)
       .then((pdfjs) => {
         pdfjs.GlobalWorkerOptions.workerSrc =
-          new URL('lib/pdf.worker.min.mjs?v=0.4.0', VENDOR_BASE).href;
+          new URL('lib/pdf.worker.min.mjs?v=0.5.0', VENDOR_BASE).href;
         return pdfjs;
       });
   }

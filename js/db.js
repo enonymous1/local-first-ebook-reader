@@ -3,7 +3,7 @@
 // the storage health panel says which backend is in use.
 
 const DB_NAME = 'local-first-ebook-reader';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 let dbPromise = null;
 
@@ -40,6 +40,14 @@ function openDb() {
         if (event.oldVersion < 4) {
           db.createObjectStore('inbox', { keyPath: 'id', autoIncrement: true });
           db.createObjectStore('handles', { keyPath: 'key' });
+        }
+        // v5 adds sync tombstones (deletions that must propagate instead
+        // of resurrecting) and sync metadata (device label, library id,
+        // last sync report, global settings stamps). Existing records
+        // are untouched; missing rows mean sync was never configured.
+        if (event.oldVersion < 5) {
+          db.createObjectStore('tombstones', { keyPath: 'key' });
+          db.createObjectStore('syncMeta', { keyPath: 'key' });
         }
       };
       request.onsuccess = () => resolve(request.result);
@@ -120,6 +128,37 @@ export const records = {
   getHandle: (key) => tx('handles', 'readonly', (s) => s.get(key)),
   deleteHandle: (key) => tx('handles', 'readwrite', (s) => s.delete(key)),
   allHandles: () => tx('handles', 'readonly', (s) => s.getAll()),
+  putTombstone: (tombstone) =>
+    tx('tombstones', 'readwrite', (s) => s.put(tombstone)),
+  deleteTombstone: (key) => tx('tombstones', 'readwrite', (s) => s.delete(key)),
+  allTombstones: () => tx('tombstones', 'readonly', (s) => s.getAll()),
+  getSyncMeta: (key) => tx('syncMeta', 'readonly', (s) => s.get(key)),
+  putSyncMeta: (key, value) =>
+    tx('syncMeta', 'readwrite', (s) => s.put({ key, ...value })),
+  allSyncMeta: () => tx('syncMeta', 'readonly', (s) => s.getAll()),
+  // Replace the whole canonical sync state in one transaction. Callers
+  // pass merged state from js/sync.js; book bytes are handled separately
+  // because a merge can delete a book whose bytes live in OPFS.
+  replaceSyncState: async (state) => {
+    await txMany(
+      ['books', 'overlays', 'progress', 'annotations', 'settings', 'tombstones'],
+      'readwrite',
+      (stores) => {
+        stores.books.clear();
+        for (const item of state.books) stores.books.put(item);
+        stores.overlays.clear();
+        for (const item of state.overlays) stores.overlays.put(item);
+        stores.progress.clear();
+        for (const item of state.progress) stores.progress.put(item);
+        stores.annotations.clear();
+        for (const item of state.annotations) stores.annotations.put(item);
+        stores.settings.clear();
+        for (const item of state.settings) stores.settings.put(item);
+        stores.tombstones.clear();
+        for (const item of state.tombstones) stores.tombstones.put(item);
+      },
+    );
+  },
   replaceState: async (state) => {
     await txMany(
       ['annotations', 'progress', 'overlays', 'settings'],

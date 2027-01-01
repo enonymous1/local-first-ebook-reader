@@ -25,26 +25,38 @@ import {
   storageImportWarning,
   exportState,
   annotationsMarkdown,
-  mergeImportedState,
   findQuoteAnchor,
   annotationNeedsRepair,
-} from './model.js?v=0.4.0';
+} from './model.js?v=0.5.0';
 import {
   planDirectoryImport,
   sourceFolderFor,
   groupBooksByFolder,
   filesFromLaunchParams,
   shouldOfferUpdate,
-} from './platform.js?v=0.4.0';
-import { EpubBook } from './epub.js?v=0.4.0';
-import { CbzBook } from './formats.js?v=0.4.0';
-import { PdfBook } from './pdf.js?v=0.4.0';
-import { records, byteStore, storageHealth, requestPersistence } from './db.js?v=0.4.0';
-import { storedMode, applyTheme, setMode, watchSystemTheme } from './theme.js?v=0.4.0';
+} from './platform.js?v=0.5.0';
+import { EpubBook } from './epub.js?v=0.5.0';
+import { CbzBook } from './formats.js?v=0.5.0';
+import { PdfBook } from './pdf.js?v=0.5.0';
+import { records, byteStore, storageHealth, requestPersistence } from './db.js?v=0.5.0';
+import { storedMode, applyTheme, setMode, watchSystemTheme } from './theme.js?v=0.5.0';
+import {
+  SYNC_BUNDLE_FILENAME,
+  stateToBundle,
+  bundleToState,
+  mergeSyncState,
+  mergeReportSummary,
+  annotationTombstone,
+  bookTombstone,
+  pruneTombstones,
+} from './sync.js?v=0.5.0';
 
 const $ = (id) => document.getElementById(id);
 const nowIso = () => new Date().toISOString();
-const deviceLabel = () => {
+// Default device label from the platform only, never a fingerprint. The
+// user can rename it in the Sync dialog; the label travels in bundles so
+// merge reports can name which device changed what.
+const defaultDeviceLabel = () => {
   const ua = navigator.userAgent;
   if (/Android/i.test(ua)) return 'Android browser';
   if (/iPhone|iPad/i.test(ua)) return 'iOS browser';
@@ -109,6 +121,7 @@ function renderThemePicker() {
       (m === mode ? '<span class="check" aria-hidden="true">&#10003;</span>' : '');
     item.addEventListener('click', () => {
       setMode(m);
+      recordThemeChange(m);
       menu.hidden = true;
       button.setAttribute('aria-expanded', 'false');
       renderThemePicker();
@@ -135,8 +148,63 @@ renderThemePicker();
 // ---------- Library state ----------
 let library = {
   books: [], overlays: new Map(), progress: new Map(),
-  annotations: [], settings: [],
+  annotations: [], settings: [], tombstones: [],
 };
+// Sync metadata rows from IndexedDB: identity (device label, library id),
+// lastSync (time, transport, report), folder (name, manual success, auto
+// preference), globalSettings and theme stamps for per-key merging.
+let syncMeta = {
+  identity: null, lastSync: null, folder: null,
+  globalSettings: null, theme: null,
+};
+
+function currentDeviceLabel() {
+  return syncMeta.identity?.deviceLabel || defaultDeviceLabel();
+}
+
+async function saveSyncMeta(key, value) {
+  syncMeta[key] = value;
+  await records.putSyncMeta(key, value).catch(() => {});
+}
+
+async function ensureSyncMeta(rows) {
+  const byKey = new Map((rows || []).map((row) => [row.key, row]));
+  syncMeta = {
+    identity: byKey.get('identity') || null,
+    lastSync: byKey.get('lastSync') || null,
+    folder: byKey.get('folder') || null,
+    globalSettings: byKey.get('globalSettings') || null,
+    theme: byKey.get('theme') || null,
+  };
+  if (!syncMeta.identity) {
+    await saveSyncMeta('identity', {
+      deviceLabel: defaultDeviceLabel(),
+      libraryId: globalThis.crypto?.randomUUID?.() ||
+        `library-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      createdAt: nowIso(),
+    });
+  }
+  // Pre-v0.5 global settings and theme have no stamps. Seed them with an
+  // empty timestamp so a stamped value from another device wins, instead
+  // of pretending they were just changed here.
+  if (!syncMeta.globalSettings) {
+    await saveSyncMeta('globalSettings', {
+      values: globalSettings(), fieldMeta: {}, updatedAt: '',
+      deviceLabel: currentDeviceLabel(), deleted: false,
+    });
+  }
+  if (!syncMeta.theme) {
+    await saveSyncMeta('theme', {
+      mode: storedMode(), updatedAt: '', deviceLabel: currentDeviceLabel(),
+    });
+  }
+}
+
+function recordThemeChange(mode) {
+  saveSyncMeta('theme', {
+    mode, updatedAt: nowIso(), deviceLabel: currentDeviceLabel(),
+  }).catch(() => {});
+}
 let librarySort = localStorage.getItem('lfer-sort') || 'recent';
 let libraryStatus = 'all';
 let coverUrls = [];
@@ -144,20 +212,25 @@ let libraryRenderToken = 0;
 let layout = localStorage.getItem('lfer-layout') === 'list' ? 'list' : 'grid';
 
 async function loadLibrary() {
-  const [books, overlays, progress, annotations, settings] = await Promise.all([
-    records.allBooks(),
-    records.allOverlays(),
-    records.allProgress(),
-    records.allAnnotations(),
-    records.allSettings(),
-  ]);
+  const [books, overlays, progress, annotations, settings, tombstones, metaRows] =
+    await Promise.all([
+      records.allBooks(),
+      records.allOverlays(),
+      records.allProgress(),
+      records.allAnnotations(),
+      records.allSettings(),
+      records.allTombstones().catch(() => []),
+      records.allSyncMeta().catch(() => []),
+    ]);
   library = {
     books: books.map((book) => ({ format: 'epub', ...book })),
     overlays: new Map(overlays.map((o) => [o.sha256, o])),
     progress: new Map(progress.map((p) => [p.book, p])),
     annotations: annotations.map(sanitizeAnnotation).filter(Boolean),
     settings,
+    tombstones,
   };
+  await ensureSyncMeta(metaRows);
 }
 
 async function renderLibrary() {
@@ -215,7 +288,7 @@ async function bookCard(record, compact = false) {
   const meta = displayMetadata(record, library.overlays.get(record.sha256));
   const progress = library.progress.get(record.sha256);
   const card = document.createElement('article');
-  card.className = 'book-card';
+  card.className = record.storage === 'state-only' ? 'book-card state-only' : 'book-card';
   card.dataset.sha256 = record.sha256;
 
   const coverButton = document.createElement('button');
@@ -223,7 +296,9 @@ async function bookCard(record, compact = false) {
   coverButton.className = 'book-cover';
   const coverBytes = record.hasCover ? await byteStore.get(`covers/${record.sha256}`) : null;
   if (coverBytes) {
-    coverButton.setAttribute('aria-label', `Open ${meta.title}`);
+    coverButton.setAttribute('aria-label', record.storage === 'state-only'
+      ? `${meta.title}, on another device. Import the file to read it here`
+      : `Open ${meta.title}`);
     const url = URL.createObjectURL(
       new Blob([coverBytes], { type: record.coverMediaType || 'image/jpeg' }));
     coverUrls.push(url);
@@ -238,7 +313,9 @@ async function bookCard(record, compact = false) {
     // visible text agree (axe label-content-name-mismatch).
     const openPrefix = document.createElement('span');
     openPrefix.className = 'sr-only';
-    openPrefix.textContent = 'Open ';
+    openPrefix.textContent = record.storage === 'state-only'
+      ? 'On another device, import the file to read: '
+      : 'Open ';
     coverButton.append(openPrefix);
     const fallback = document.createElement('span');
     fallback.className = 'cover-placeholder';
@@ -271,6 +348,16 @@ async function bookCard(record, compact = false) {
   formatChip.className = 'book-format';
   formatChip.textContent = record.format || 'epub';
   metaBox.append(formatChip);
+  if (record.storage === 'state-only') {
+    const badge = document.createElement('span');
+    badge.className = 'remote-badge';
+    badge.textContent = 'On another device';
+    metaBox.append(badge);
+    const remoteNote = document.createElement('span');
+    remoteNote.className = 'book-note';
+    remoteNote.textContent = 'Reading state is here; the book file is not on this device.';
+    metaBox.append(remoteNote);
+  }
   if (meta.titleSource === 'filename') {
     const note = document.createElement('span');
     note.className = 'book-note';
@@ -308,7 +395,9 @@ async function bookCard(record, compact = false) {
   const open = document.createElement('button');
   open.type = 'button';
   open.className = 'open-button';
-  open.textContent = progress ? 'Continue' : 'Read';
+  open.textContent = record.storage === 'state-only'
+    ? 'Import file'
+    : progress ? 'Continue' : 'Read';
   open.addEventListener('click', () => openBook(record.sha256));
   const details = document.createElement('button');
   details.type = 'button';
@@ -388,7 +477,18 @@ async function inspectImport(kind, buffer) {
 }
 
 async function importFiles(fileList, options = {}) {
-  const files = [...fileList];
+  const allFiles = [...fileList];
+  // Dropped or picked JSON is a sync bundle or legacy state file, never
+  // a book. Merge it through the sync engine, then import any books.
+  const jsonFiles = allFiles.filter((file) =>
+    file.name.toLowerCase().endsWith('.json') || file.type === 'application/json');
+  const files = allFiles.filter((file) => !jsonFiles.includes(file));
+  for (const file of jsonFiles) {
+    await importSyncFile(file).catch((error) => {
+      showNotice(`Sync import failed: ${error.message}`);
+    });
+  }
+  if (!files.length) return;
   const mode = options.mode === 'inplace' ? 'inplace' : 'copy';
   if (!files.length) return;
   const report = [];
@@ -419,7 +519,8 @@ async function importFiles(fileList, options = {}) {
       const buffer = await file.arrayBuffer();
       const sha256 = await sha256Hex(buffer);
       const existing = await records.getBook(sha256);
-      if (importDecision(existing, sha256) === 'duplicate') {
+      const fillingStateOnly = existing?.storage === 'state-only';
+      if (importDecision(existing, sha256) === 'duplicate' && !fillingStateOnly) {
         const meta = displayMetadata(existing, library.overlays.get(sha256));
         report.push({ kind: 'duplicate', sha256, title: meta.title, message: `${file.name}: already in library as "${meta.title}", nothing changed.` });
         continue;
@@ -454,11 +555,22 @@ async function importFiles(fileList, options = {}) {
         hasText: inspected.hasText,
         hasCover: Boolean(inspected.cover),
         coverMediaType: inspected.cover ? inspected.cover.mediaType : '',
-        sourceFolder: options.sourceFolder || sourceFolderFor(file.webkitRelativePath) || '',
+        sourceFolder: options.sourceFolder || sourceFolderFor(file.webkitRelativePath) ||
+          existing?.sourceFolder || '',
         storage: mode === 'inplace' && handle ? 'in-place' : 'browser',
-        addedAt: nowIso(),
+        // Filling a state-only book keeps its original added date; the
+        // overlay, progress, annotations, and settings already here are
+        // untouched, so the reading state attaches to the file.
+        addedAt: existing?.addedAt || nowIso(),
+        updatedAt: nowIso(),
+        deviceLabel: currentDeviceLabel(),
       };
       await records.putBook(record);
+      // Importing the file is a newer user action than any removal
+      // tombstone for it.
+      await records.deleteTombstone(`book:${sha256}`).catch(() => {});
+      library.tombstones = library.tombstones.filter(
+        (item) => item.key !== `book:${sha256}`);
       const meta = displayMetadata(record, library.overlays.get(sha256));
       const textNote = kind === 'pdf' && !inspected.hasText
         ? ' No text layer was found in the sampled pages, so search and highlighting may be unavailable.'
@@ -466,8 +578,10 @@ async function importFiles(fileList, options = {}) {
       const storedNote = mode === 'inplace' && handle
         ? 'read in place from its folder, no copy made'
         : `copied into browser storage (${formatBytes(file.size)})`;
-      report.push({ kind: 'imported', message:
-        `${file.name}: imported as "${meta.title}", ${storedNote}.${textNote}` });
+      report.push({ kind: 'imported', message: fillingStateOnly
+        ? `${file.name}: file imported for "${meta.title}", ${storedNote}. ` +
+          `Progress, notes, and edits already on this device now attach to it.${textNote}`
+        : `${file.name}: imported as "${meta.title}", ${storedNote}.${textNote}` });
     } catch (error) {
       report.push({ kind: 'error', message: `${file.name}: could not import (${error.message}).` });
     }
@@ -767,46 +881,345 @@ $('state-input').addEventListener('change', async (event) => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
-  try {
-    const incoming = JSON.parse(await file.text());
-    if (incoming.schema !== 'local-first-ebook-reader-state') {
-      throw new Error('This is not a Local-First Ebook Reader state file.');
-    }
-    const existing = {
-      annotations: library.annotations,
-      progress: [...library.progress.values()],
-      overlays: [...library.overlays.values()],
-      settings: library.settings,
-    };
-    const { state, report } = mergeImportedState(existing, incoming);
-    await records.replaceState(state);
-    await loadLibrary();
-    await renderLibrary();
-    const body = $('merge-report');
-    body.innerHTML = '';
-    const summary = document.createElement('p');
-    summary.textContent = `Added ${report.added}, updated ${report.updated}, skipped ${report.skipped}.`;
-    body.append(summary);
-    if (report.conflicts.length) {
-      const heading = document.createElement('h3');
-      heading.textContent = 'Conflicts kept existing values';
-      const list = document.createElement('ul');
-      for (const conflict of report.conflicts) {
-        const li = document.createElement('li');
-        li.textContent = conflict;
-        list.append(li);
-      }
-      body.append(heading, list);
-    } else {
-      const clean = document.createElement('p');
-      clean.textContent = 'No conflicts.';
-      body.append(clean);
-    }
-    $('merge-dialog').showModal();
-  } catch (error) {
+  await importSyncFile(file).catch((error) => {
     showNotice(`State import failed: ${error.message}`);
+  });
+});
+
+// ---------- File-based sync (v0.5) ----------
+// Bundle file and sync folder only. No server, no account, no network:
+// the merge engine in js/sync.js decides, this section moves bytes and
+// applies the result. Book files never travel in the bundle.
+let syncInProgress = false;
+
+function canonicalLocalState() {
+  return {
+    libraryId: syncMeta.identity?.libraryId || '',
+    deviceLabel: currentDeviceLabel(),
+    books: library.books,
+    overlays: [...library.overlays.values()],
+    progress: [...library.progress.values()],
+    annotations: library.annotations,
+    settings: library.settings,
+    tombstones: pruneTombstones(library.tombstones),
+    globalSettings: syncMeta.globalSettings,
+    theme: syncMeta.theme,
+  };
+}
+
+function renderMergeReport(report, container) {
+  container.innerHTML = '';
+  const summary = document.createElement('p');
+  summary.textContent = mergeReportSummary(report);
+  container.append(summary);
+  const addList = (heading, lines) => {
+    if (!lines?.length) return;
+    const title = document.createElement('h3');
+    title.textContent = heading;
+    const list = document.createElement('ul');
+    for (const line of lines) {
+      const li = document.createElement('li');
+      li.textContent = line;
+      list.append(li);
+    }
+    container.append(title, list);
+  };
+  addList('Changes', report.changes);
+  addList('Conflicts and warnings', report.conflicts);
+  if (!report.changes?.length && !report.conflicts?.length) {
+    const clean = document.createElement('p');
+    clean.textContent = 'No conflicts.';
+    container.append(clean);
+  }
+}
+
+async function applyMergedState(result, { transport, showReport = true } = {}) {
+  const { state, report } = result;
+  const before = new Map(library.books.map((book) => [book.sha256, book]));
+  await records.replaceSyncState(state);
+  // A merge can delete a book whose bytes live here. Remove those bytes
+  // and covers; state-only deletions have nothing stored to remove.
+  for (const hash of result.deletedBooks || []) {
+    if (before.get(hash)?.storage !== 'state-only') {
+      await byteStore.remove(`books/${hash}`).catch(() => {});
+      await byteStore.remove(`covers/${hash}`).catch(() => {});
+    }
+    await records.deleteSearchIndex(hash).catch(() => {});
+  }
+  if (state.libraryId && state.libraryId !== syncMeta.identity?.libraryId) {
+    await saveSyncMeta('identity', {
+      ...syncMeta.identity,
+      deviceLabel: currentDeviceLabel(),
+      libraryId: state.libraryId,
+    });
+  }
+  if (state.globalSettings) {
+    await saveSyncMeta('globalSettings', state.globalSettings);
+    try {
+      localStorage.setItem(
+        GLOBAL_SETTINGS_KEY, JSON.stringify(state.globalSettings.values || {}));
+    } catch { /* private browsing: applies this session only */ }
+  }
+  if (state.theme?.mode) {
+    await saveSyncMeta('theme', state.theme);
+    setMode(state.theme.mode);
+    renderThemePicker();
+  }
+  await saveSyncMeta('lastSync', {
+    at: nowIso(), transport: transport || 'file', report,
+  });
+  await loadLibrary();
+  await renderLibrary();
+  renderSyncDialog();
+  const syncReport = $('sync-report');
+  syncReport.hidden = false;
+  renderMergeReport(report, syncReport);
+  if (showReport) {
+    renderMergeReport(report, $('merge-report'));
+    if (!$('sync-dialog').open) $('merge-dialog').showModal();
+  }
+  return state;
+}
+
+async function importSyncObject(raw, { transport = 'bundle file', showReport = true } = {}) {
+  const preReport = { conflicts: [] };
+  const converted = bundleToState(raw, { report: preReport });
+  if (!converted) {
+    throw new Error('This is not a Local-First Ebook Reader sync bundle or state file.');
+  }
+  const result = mergeSyncState(canonicalLocalState(), converted.state);
+  result.report.conflicts = [...preReport.conflicts, ...result.report.conflicts];
+  await applyMergedState(result, {
+    transport: converted.kind === 'legacy-state' ? 'legacy state file' : transport,
+    showReport,
+  });
+  return result;
+}
+
+async function importSyncFile(file) {
+  const raw = JSON.parse(await file.text());
+  return importSyncObject(raw, { transport: 'bundle file' });
+}
+
+function currentBundle() {
+  return stateToBundle(canonicalLocalState(), {
+    exportedAt: nowIso(),
+    deviceLabel: currentDeviceLabel(),
+  });
+}
+
+async function getSyncFolderHandle() {
+  const row = await records.getHandle('sync:folder').catch(() => null);
+  return row?.handle || null;
+}
+
+async function folderPermission(handle, manual) {
+  if (!handle) return 'denied';
+  const options = { mode: 'readwrite' };
+  let permission = await handle.queryPermission?.(options).catch(() => 'denied');
+  if (permission !== 'granted' && manual) {
+    permission = await handle.requestPermission?.(options).catch(() => 'denied');
+  }
+  return permission || 'denied';
+}
+
+// Two-way folder sync: read the bundle if present, merge it, then write
+// the merged bundle back. A bundle that fails to parse is never
+// overwritten, so a corrupt file cannot take the library with it.
+async function syncFolder({ manual = false, quiet = false } = {}) {
+  if (syncInProgress) return null;
+  const handle = await getSyncFolderHandle();
+  if (!handle) {
+    if (!quiet) showNotice('Choose a sync folder first, or use bundle file export and import.');
+    return null;
+  }
+  const permission = await folderPermission(handle, manual);
+  if (permission !== 'granted') {
+    if (!quiet) {
+      showNotice(
+        `Permission to read and write the sync folder "${syncMeta.folder?.name || handle.name}" ` +
+        'was not granted, so nothing was synced. Use Sync folder now and allow access.');
+    }
+    renderSyncDialog();
+    return null;
+  }
+  syncInProgress = true;
+  try {
+    let existingText = null;
+    try {
+      const fileHandle = await handle.getFileHandle(SYNC_BUNDLE_FILENAME);
+      existingText = await (await fileHandle.getFile()).text();
+    } catch {
+      existingText = null; // First sync: no bundle in the folder yet.
+    }
+    let result;
+    if (existingText) {
+      result = await importSyncObject(JSON.parse(existingText), {
+        transport: 'sync folder',
+        showReport: manual && !quiet,
+      });
+    } else {
+      result = {
+        state: canonicalLocalState(),
+        report: {
+          added: 0, updated: 0, deleted: 0, skipped: 0, conflicts: [],
+          changes: ['No bundle was in the sync folder yet; wrote the first one.'],
+          noChanges: false,
+        },
+        deletedBooks: [],
+      };
+      await applyMergedState(result, {
+        transport: 'sync folder',
+        showReport: manual && !quiet,
+      });
+    }
+    const writable = await (await handle.getFileHandle(
+      SYNC_BUNDLE_FILENAME, { create: true })).createWritable();
+    await writable.write(JSON.stringify(currentBundle(), null, 2));
+    await writable.close();
+    await saveSyncMeta('folder', {
+      name: handle.name,
+      manualSuccessAt: manual
+        ? nowIso()
+        : syncMeta.folder?.manualSuccessAt || null,
+      autoSync: $('sync-auto').checked,
+    });
+    renderSyncDialog();
+    if (!quiet && !manual) {
+      showNotice(mergeReportSummary(result.report), Boolean(result.report.conflicts.length));
+    }
+    return result;
+  } finally {
+    syncInProgress = false;
+  }
+}
+
+function renderSyncDialog() {
+  const label = $('sync-device-label');
+  if (document.activeElement !== label) label.value = currentDeviceLabel();
+  $('sync-library-line').textContent =
+    `Library id ${String(syncMeta.identity?.libraryId || '').slice(0, 8)}... ` +
+    'Bundles from another library merge only when you choose the file, and the report names it.';
+  const last = syncMeta.lastSync;
+  $('sync-last-line').textContent = last
+    ? `Last sync ${String(last.at).replace('T', ' ').slice(0, 16)} UTC via ${last.transport}. ` +
+      mergeReportSummary(last.report)
+    : 'Not synced yet on this device.';
+  if (last?.report && $('sync-report').hidden) {
+    $('sync-report').hidden = false;
+    renderMergeReport(last.report, $('sync-report'));
+  }
+  const folder = syncMeta.folder;
+  const canFolder = typeof window.showDirectoryPicker === 'function';
+  $('sync-folder-status').textContent = folder?.name
+    ? `Sync folder: ${folder.name}. Bundle file: ${SYNC_BUNDLE_FILENAME}. ` +
+      (folder.manualSuccessAt
+        ? 'Auto-sync is available after your manual sync.'
+        : 'Run Sync folder now once; auto-sync starts after that manual success.')
+    : canFolder
+      ? 'No sync folder chosen. Pick a folder your file-sync tool already shares ' +
+        '(for example Syncthing or a cloud-drive folder). The bundle is read, merged, and written back there.'
+      : 'This browser has no directory handles, so folder sync is unavailable here. ' +
+        'Use bundle file export and import; file sync is manual by nature.';
+  $('sync-folder-button').disabled = !canFolder;
+  $('sync-now-button').disabled = !folder?.name;
+  $('sync-folder-forget').hidden = !folder?.name;
+  $('sync-auto').checked = folder?.autoSync !== false;
+}
+
+$('sync-button').addEventListener('click', () => {
+  renderSyncDialog();
+  $('sync-dialog').showModal();
+});
+
+$('sync-device-save').addEventListener('click', async () => {
+  const label = $('sync-device-label').value.trim().slice(0, 80);
+  if (!label) {
+    showNotice('Device label cannot be empty.');
+    return;
+  }
+  await saveSyncMeta('identity', { ...syncMeta.identity, deviceLabel: label });
+  renderSyncDialog();
+  showNotice(`This device is now labeled "${label}" in sync bundles and reports.`, false);
+});
+
+$('sync-export-button').addEventListener('click', async () => {
+  downloadText(SYNC_BUNDLE_FILENAME, JSON.stringify(currentBundle(), null, 2));
+  await saveSyncMeta('lastSync', {
+    at: nowIso(), transport: 'bundle export',
+    report: {
+      added: 0, updated: 0, deleted: 0, skipped: 0, conflicts: [],
+      changes: ['Bundle exported. Import it on the other device to merge.'],
+      noChanges: true,
+    },
+  });
+  renderSyncDialog();
+  showNotice('Sync bundle exported. Book files are not included.', false);
+});
+
+$('sync-import-input').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  await importSyncFile(file).catch((error) => {
+    showNotice(`Sync import failed: ${error.message}`);
+  });
+});
+
+$('sync-folder-button').addEventListener('click', async () => {
+  try {
+    const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    await records.putHandle('sync:folder', handle,
+      { kind: 'sync-directory', name: handle.name });
+    await saveSyncMeta('folder', {
+      name: handle.name, manualSuccessAt: null, autoSync: $('sync-auto').checked,
+    });
+    renderSyncDialog();
+    showNotice(
+      `Sync folder set to "${handle.name}". Run Sync folder now to merge and write the bundle.`);
+  } catch (error) {
+    if (error.name !== 'AbortError') {
+      showNotice(`Choosing a sync folder failed: ${error.message}`);
+    }
   }
 });
+
+$('sync-now-button').addEventListener('click', async () => {
+  await syncFolder({ manual: true }).catch((error) => {
+    showNotice(`Folder sync failed: ${error.message}. The bundle in the folder was not overwritten.`);
+  });
+});
+
+$('sync-folder-forget').addEventListener('click', async () => {
+  const name = syncMeta.folder?.name || 'sync folder';
+  if (!window.confirm(
+    `Forget sync folder "${name}"? The bundle file in that folder stays where it is; ` +
+    'only this device stops using it.')) return;
+  await records.deleteHandle('sync:folder').catch(() => {});
+  await saveSyncMeta('folder', null);
+  renderSyncDialog();
+});
+
+$('sync-auto').addEventListener('change', async (event) => {
+  if (syncMeta.folder) {
+    await saveSyncMeta('folder', {
+      ...syncMeta.folder, autoSync: event.target.checked,
+    });
+  }
+});
+
+// Auto-sync runs only for the folder transport, only after a manual
+// success, and only when permission is already granted. On close it is
+// best effort: the browser may stop the page before the write lands,
+// and the next open sync reconciles either way.
+async function maybeAutoSync(reason) {
+  if (!syncMeta.folder?.manualSuccessAt || syncMeta.folder.autoSync === false) return;
+  await syncFolder({ manual: false, quiet: reason === 'close' }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') maybeAutoSync('close');
+});
+window.addEventListener('pagehide', () => { maybeAutoSync('close'); });
 
 // ---------- Card context menu ----------
 let contextRecord = null;
@@ -878,12 +1291,18 @@ function openBookDialog(record) {
     ['File', record.filename],
     ['Size', formatBytes(record.size)],
     ['Format', (record.format || 'epub').toUpperCase()],
-    ['Sections or pages', String(record.pageCount || record.spineCount)],
+    ['Sections or pages', record.pageCount || record.spineCount
+      ? String(record.pageCount || record.spineCount)
+      : 'Unknown until the file is imported here'],
     ['Layout', record.format === 'epub' ? (record.fixedLayout ? 'Fixed layout' : 'Reflowable') : 'Page based'],
-    ['Text layer', record.format === 'cbz' ? 'Images only' : record.hasText === false ? 'No text layer found in sampled pages' : 'Available'],
-    ['Stored in', record.storage === 'in-place'
-      ? 'Read in place from its folder (no copy in browser storage)'
-      : byteStore.backend()],
+    ['Text layer', record.storage === 'state-only'
+      ? 'Unknown until the file is imported here'
+      : record.format === 'cbz' ? 'Images only' : record.hasText === false ? 'No text layer found in sampled pages' : 'Available'],
+    ['Stored in', record.storage === 'state-only'
+      ? 'On another device (reading state only, no book file here)'
+      : record.storage === 'in-place'
+        ? 'Read in place from its folder (no copy in browser storage)'
+        : byteStore.backend()],
     ['Source folder', record.sourceFolder || 'Imported files'],
     ['Added', (record.addedAt || '').slice(0, 10)],
     ['Progress', progress ? `${percentLabel(progress.progression)} (saved ${progress.updatedAt.slice(0, 10)})` : 'Not started'],
@@ -915,7 +1334,7 @@ $('book-save').addEventListener('click', async () => {
     title: $('edit-title').value,
     author: $('edit-author').value,
     series: $('edit-series').value,
-  }, nowIso());
+  }, nowIso(), currentDeviceLabel());
   await records.putOverlay(dialogRecord.sha256, next);
   $('book-dialog').close();
   await loadLibrary();
@@ -932,28 +1351,55 @@ $('book-export-markdown').addEventListener('click', () => {
 $('book-remove').addEventListener('click', () => {
   if (!dialogRecord) return;
   const meta = displayMetadata(dialogRecord, library.overlays.get(dialogRecord.sha256));
-  $('remove-text').textContent = dialogRecord.storage === 'in-place'
-    ? `This removes "${meta.title}" from the library and drops its folder access. ` +
-      'The original file in its folder is untouched.'
-    : `This deletes the stored copy of "${meta.title}" (${formatBytes(dialogRecord.size)}) ` +
-      'from this browser. Your original file elsewhere is untouched.';
-  $('keep-state').checked = true;
+  const stateOnly = dialogRecord.storage === 'state-only';
+  $('remove-text').textContent = stateOnly
+    ? `This removes "${meta.title}" and its reading state (progress, notes, bookmarks, ` +
+      'and metadata edits) from the library. The deletion syncs to your other devices. ' +
+      'Book files on those devices are untouched.'
+    : dialogRecord.storage === 'in-place'
+      ? `This removes "${meta.title}" from the library and drops its folder access. ` +
+        'The original file in its folder is untouched. Keeping reading state leaves it ' +
+        'listed as on another device; removing state syncs the deletion.'
+      : `This deletes the stored copy of "${meta.title}" (${formatBytes(dialogRecord.size)}) ` +
+        'from this browser. Your original file elsewhere is untouched. Keeping reading ' +
+        'state leaves it listed as on another device; removing state syncs the deletion.';
+  $('keep-state-row').hidden = stateOnly;
+  $('keep-state').checked = !stateOnly;
   $('book-dialog').close();
   $('remove-dialog').showModal();
 });
 
 $('remove-confirm').addEventListener('click', async () => {
   if (!dialogRecord) return;
-  const { sha256 } = dialogRecord;
+  const record = dialogRecord;
+  const { sha256 } = record;
+  const keepState = $('keep-state').checked && record.storage !== 'state-only';
   await byteStore.remove(`books/${sha256}`);
   await byteStore.remove(`covers/${sha256}`);
-  await records.deleteBook(sha256);
-  if (!$('keep-state').checked) {
+  await records.deleteSearchIndex(sha256).catch(() => {});
+  if (keepState) {
+    // Bytes leave this device; reading state stays and the book lists as
+    // on another device until the file is imported here again.
+    await records.putBook({
+      ...record, storage: 'state-only', hasCover: false, coverMediaType: '',
+      updatedAt: nowIso(), deviceLabel: currentDeviceLabel(),
+    });
+  } else {
+    // Full removal writes tombstones first, so the deletion propagates
+    // on sync instead of the book resurrecting from another device.
+    const deletedAt = nowIso();
+    const tombstones = [
+      bookTombstone(record, library.overlays.get(sha256), deletedAt, currentDeviceLabel()),
+      ...library.annotations
+        .filter((item) => item.book === sha256)
+        .map((item) => annotationTombstone(item, deletedAt, currentDeviceLabel())),
+    ].filter(Boolean);
+    for (const tombstone of tombstones) await records.putTombstone(tombstone);
+    await records.deleteBook(sha256);
     await records.deleteProgress(sha256);
     await records.deleteOverlay(sha256);
     await records.deleteSettings(sha256);
     await records.deleteAnnotationsForBook(sha256);
-    await records.deleteSearchIndex(sha256);
   }
   $('remove-dialog').close();
   dialogRecord = null;
@@ -976,6 +1422,13 @@ $('storage-button').addEventListener('click', async () => {
       ? 'Granted: the browser will not auto-evict this library under storage pressure.'
       : 'Not granted: the browser may evict this library under storage pressure.'],
     ['Books', String(library.books.length)],
+    ['Book files on this device', String(
+      library.books.filter((book) => book.storage !== 'state-only').length)],
+    ['On another device (state only)', String(
+      library.books.filter((book) => book.storage === 'state-only').length)],
+    ['Stored book bytes here', formatBytes(library.books
+      .filter((book) => book.storage === 'browser')
+      .reduce((sum, book) => sum + (book.size || 0), 0))],
   ];
   for (const [label, value] of rows) {
     const tr = document.createElement('tr');
@@ -999,9 +1452,11 @@ $('storage-button').addEventListener('click', async () => {
       const th = document.createElement('th');
       th.textContent = meta.title;
       const td = document.createElement('td');
-      td.textContent = record.storage === 'in-place'
-        ? `${formatBytes(record.size)} (in place, not in browser storage)`
-        : formatBytes(record.size);
+      td.textContent = record.storage === 'state-only'
+        ? `${formatBytes(record.size)} (on another device, not stored here)`
+        : record.storage === 'in-place'
+          ? `${formatBytes(record.size)} (in place, not in browser storage)`
+          : formatBytes(record.size);
       tr.append(th, td);
       perBook.append(tr);
     }
@@ -1060,10 +1515,11 @@ const reader = {
 const GLOBAL_SETTINGS_KEY = 'lfer-reader-settings-default';
 function globalSettings() {
   try {
-    return sanitizeReaderSettings(JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_KEY) || 'null'));
-  } catch {
-    return {};
-  }
+    const stored = sanitizeReaderSettings(
+      JSON.parse(localStorage.getItem(GLOBAL_SETTINGS_KEY) || 'null'));
+    if (Object.keys(stored).length) return stored;
+  } catch { /* fall through to sync metadata */ }
+  return sanitizeReaderSettings(syncMeta.globalSettings?.values || {});
 }
 
 const PAGE_THEMES = {
@@ -1152,9 +1608,36 @@ async function disposeReaderBook() {
   reader.book = null;
 }
 
+let missingRecord = null;
+function openMissingDialog(record) {
+  missingRecord = record;
+  const meta = displayMetadata(record, library.overlays.get(record.sha256));
+  const progress = library.progress.get(record.sha256);
+  const notes = library.annotations.filter((item) => item.book === record.sha256).length;
+  $('missing-text').textContent =
+    `"${meta.title}" (${formatBytes(record.size)}, ${(record.format || 'epub').toUpperCase()}) ` +
+    'is on another device. Its reading state is here' +
+    (progress ? ` (${percentLabel(progress.progression)} read` : ' (not started') +
+    (notes ? `, ${notes} note${notes === 1 ? '' : 's'} and bookmark${notes === 1 ? '' : 's'})` : ')') +
+    ', but the book file is not on this device. Import the file and the state attaches to it by content hash.';
+  $('missing-dialog').showModal();
+}
+$('missing-import').addEventListener('click', () => {
+  $('missing-dialog').close();
+  $('file-input').click();
+});
+$('missing-details').addEventListener('click', () => {
+  $('missing-dialog').close();
+  if (missingRecord) openBookDialog(missingRecord);
+});
+
 async function openBook(sha256) {
   const record = library.books.find((b) => b.sha256 === sha256);
   if (!record) return;
+  if (record.storage === 'state-only') {
+    openMissingDialog(record);
+    return;
+  }
   const bytes = await byteStore.get(`books/${sha256}`);
   if (!bytes) {
     showNotice(record.storage === 'in-place'
@@ -1471,7 +1954,7 @@ async function saveProgress() {
     spineIndex: reader.unitIndex,
     fraction: reader.fraction,
     spineCount: unitCount(),
-    deviceLabel: deviceLabel(),
+    deviceLabel: currentDeviceLabel(),
     nowIso: nowIso(),
   });
   await records.putProgress(record);
@@ -1605,6 +2088,7 @@ document.addEventListener('keydown', (event) => {
     const modes = ['light', 'dark', 'auto'];
     const next = modes[(modes.indexOf(storedMode()) + 1) % modes.length];
     setMode(next);
+    recordThemeChange(next);
     renderThemePicker();
     if (reader.kind === 'epub') renderUnit(reader.unitIndex, currentFraction());
   } else if (event.key === 'Escape') {
@@ -1882,8 +2366,13 @@ function currentAnchor(extra = {}) {
 }
 
 async function saveAnnotation(annotation) {
-  const clean = sanitizeAnnotation(annotation);
+  const clean = sanitizeAnnotation({
+    ...annotation, deviceLabel: currentDeviceLabel(),
+  });
   await records.putAnnotation(clean);
+  await records.deleteTombstone(`annotation:${clean.id}`).catch(() => {});
+  library.tombstones = library.tombstones.filter(
+    (item) => item.key !== `annotation:${clean.id}`);
   const existing = reader.annotations.findIndex((item) => item.id === clean.id);
   if (existing >= 0) reader.annotations[existing] = clean;
   else reader.annotations.push(clean);
@@ -2012,7 +2501,16 @@ function annotationCard(item) {
       : item.quote
         ? `the ${item.kind} on "${item.quote.slice(0, 80)}"`
         : `this ${item.kind}`;
-    if (!window.confirm(`Delete ${what}? This cannot be undone.`)) return;
+    if (!window.confirm(
+      `Delete ${what}? The deletion syncs to your other devices.`)) return;
+    const tombstone = annotationTombstone(item, nowIso(), currentDeviceLabel());
+    if (tombstone) {
+      await records.putTombstone(tombstone);
+      library.tombstones = [
+        ...library.tombstones.filter((entry) => entry.key !== tombstone.key),
+        tombstone,
+      ];
+    }
     await records.deleteAnnotation(item.id);
     reader.annotations = reader.annotations.filter((a) => a.id !== item.id);
     library.annotations = library.annotations.filter((a) => a.id !== item.id);
@@ -2233,7 +2731,30 @@ function syncSettingsControls() {
 async function updateSettings(patch) {
   reader.settings = mergeReaderSettings(reader.settings, patch);
   if (reader.record) {
-    await records.putSettings(reader.record.sha256, sanitizeReaderSettings(reader.settings));
+    // Store only keys this book actually set, each with its own stamp,
+    // so sync merges settings per key instead of whole-record wins.
+    const existing = library.settings.find(
+      (item) => item.sha256 === reader.record.sha256) || {};
+    const cleanPatch = sanitizeReaderSettings(patch);
+    const values = {
+      ...sanitizeReaderSettings(existing.values || existing),
+      ...cleanPatch,
+    };
+    const fieldMeta = { ...(existing.fieldMeta || {}) };
+    for (const field of Object.keys(cleanPatch)) {
+      fieldMeta[field] = {
+        updatedAt: nowIso(), deviceLabel: currentDeviceLabel(), deleted: false,
+      };
+    }
+    const record = {
+      sha256: reader.record.sha256, values, ...values, fieldMeta,
+      updatedAt: nowIso(), deviceLabel: currentDeviceLabel(), deleted: false,
+    };
+    await records.putSettings(reader.record.sha256, record);
+    library.settings = [
+      ...library.settings.filter((item) => item.sha256 !== record.sha256),
+      record,
+    ];
   }
   syncSettingsControls();
   if (reader.book) await renderUnit(reader.unitIndex, currentFraction());
@@ -2256,14 +2777,37 @@ $('pdf-zoom-out').addEventListener('click', () => updateSettings({
   pdfZoomMode: 'custom',
   pdfScale: Math.max(0.25, (reader.pdfScale || reader.settings.pdfScale) / 1.2),
 }));
-$('setting-make-default').addEventListener('click', () => {
+$('setting-make-default').addEventListener('click', async () => {
+  const values = sanitizeReaderSettings(reader.settings);
   try {
-    localStorage.setItem(GLOBAL_SETTINGS_KEY, JSON.stringify(sanitizeReaderSettings(reader.settings)));
+    localStorage.setItem(GLOBAL_SETTINGS_KEY, JSON.stringify(values));
   } catch { /* private browsing: default lasts this session only */ }
+  const fieldMeta = {};
+  for (const field of Object.keys(values)) {
+    fieldMeta[field] = {
+      updatedAt: nowIso(), deviceLabel: currentDeviceLabel(), deleted: false,
+    };
+  }
+  await saveSyncMeta('globalSettings', {
+    values, fieldMeta, updatedAt: nowIso(),
+    deviceLabel: currentDeviceLabel(), deleted: false,
+  });
   showNotice('Saved as the default for books without their own settings.', false);
 });
 $('setting-reset').addEventListener('click', async () => {
-  if (reader.record) await records.deleteSettings(reader.record.sha256);
+  if (reader.record) {
+    // A stamped reset record, not a silent delete, so the reset syncs
+    // instead of older settings resurrecting from another device.
+    const record = {
+      sha256: reader.record.sha256, values: {}, fieldMeta: {},
+      updatedAt: nowIso(), deviceLabel: currentDeviceLabel(), deleted: true,
+    };
+    await records.putSettings(reader.record.sha256, record);
+    library.settings = [
+      ...library.settings.filter((item) => item.sha256 !== record.sha256),
+      record,
+    ];
+  }
   reader.settings = mergeReaderSettings(globalSettings(), null);
   syncSettingsControls();
   if (reader.book) await renderUnit(reader.unitIndex, currentFraction());
@@ -2358,6 +2902,7 @@ loadLibrary().then(renderLibrary).then(async () => {
     showNotice('The shared files could not be received. Try sharing again, or use Import.');
   }
   await importSharedInbox();
+  await maybeAutoSync('open');
   if (params.has('shared')) {
     window.history.replaceState(null, '', window.location.pathname);
   }

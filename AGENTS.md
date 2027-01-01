@@ -39,7 +39,20 @@ the /local-first-ebook-reader/ subpath; guard tests enforce this.
 - State export excludes book bytes. JSON import merges by annotation id
   and progress timestamp, reports added, updated, skipped, and conflicts,
   and existing hand-typed overlay values win conflicts.
-- Database is v4 (v4 adds share-target inbox and stored handles).
+- File-based sync (v0.5): bundle schema v1 in js/sync.js, pure merge
+  engine, no network transport, no credentials. Books travel by hash
+  only; a bundle book without local bytes is state-only (On another
+  device) and importing the file fills it in place. Local storage truth
+  is never downgraded by a bundle. Merge: last-writer-wins per record,
+  furthest progress inside a 15 minute window, tombstones (90 days)
+  versus edits named both ways, overlay/settings per field with stamps,
+  future timestamps over 24 hours clamped and named, idempotent.
+  Folder sync reads, merges, writes back; auto-sync only after a first
+  manual success and only with permission already granted. Legacy v0.4
+  state exports import through the same engine. WebDAV/S3/OPDS are
+  later milestones; do not claim them.
+- Database is v5 (v4 share-target inbox and stored handles, v5 sync
+  tombstones and sync metadata).
   Migrations add stores and preserve existing records; older libraries
   must upgrade with books, overlay, progress, and settings intact.
 - Platform integration: manifest share_target POST is intercepted by the
@@ -76,9 +89,10 @@ the /local-first-ebook-reader/ subpath; guard tests enforce this.
 - Accessibility: axe-core zero violations is the bar (library, reader,
   panels, dialogs, light and dark). Dialogs carry aria-labelledby,
   scrollable regions are focusable, cover button names come from visible
-  text. Shell budget: first-party HTML/CSS/JS/SW/manifest under 240 KB,
+  text. Shell budget: first-party HTML/CSS/JS/SW/manifest under 288 KB (raised at v0.5 for the sync merge engine and UI),
   guard-tested; vendored PDF.js excluded.
-- Honest scope in copy: v0.4 reads DRM-free EPUB, PDF, and CBZ. Scanned
+- Honest scope in copy: v0.5 reads DRM-free EPUB, PDF, and CBZ and syncs
+  reading state by bundle file or sync folder only. Scanned
   PDF pages with no text layer disable search, selection, and highlight
   with a visible label. Share target, file handlers, and directory
   handles are implemented and headless-verified; do not claim real-device
@@ -86,5 +100,6 @@ the /local-first-ebook-reader/ subpath; guard tests enforce this.
   screen-off TTS, or Safari/Firefox parity until device-verified.
 - Milestones: MVP spec complete at v0.4.0 (v0.1 library/EPUB, v0.1.1
   polish, v0.2 PDF/CBZ/search/annotations/state, v0.3 platform
-  integration, v0.4 hardening). Sync and OPDS are post-MVP, spec first,
-  Justin picks. One combined commit per milestone.
+  integration, v0.4 hardening), file-based sync at v0.5.0. WebDAV, S3,
+  and OPDS are later milestones, spec first, Justin picks. One combined
+  commit per milestone.

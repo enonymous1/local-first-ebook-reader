@@ -27,15 +27,15 @@ test('no em dashes anywhere in shipped text', () => {
 test('every shipped JS/CSS asset reference carries the version query', () => {
   const html = read('index.html');
   for (const match of html.matchAll(/(?:src|href)="((?:js|css|icons)\/[^"]+)"/g)) {
-    assert.match(match[1], /\?v=0\.4\.0$/, `unversioned asset in index.html: ${match[1]}`);
+    assert.match(match[1], /\?v=0\.5\.0$/, `unversioned asset in index.html: ${match[1]}`);
   }
   const app = read('js/app.js');
   for (const match of app.matchAll(/from '(\.\/[^']+)'/g)) {
-    assert.match(match[1], /\?v=0\.4\.0$/, `unversioned import in app.js: ${match[1]}`);
+    assert.match(match[1], /\?v=0\.5\.0$/, `unversioned import in app.js: ${match[1]}`);
   }
   const sw = read('sw.js');
-  assert.match(sw, /const VERSION = '0\.4\.0'/);
-  for (const asset of ['css/app.css', 'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/theme.js', 'js/platform.js']) {
+  assert.match(sw, /const VERSION = '0\.5\.0'/);
+  for (const asset of ['css/app.css', 'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/theme.js', 'js/platform.js', 'js/sync.js']) {
     assert.ok(sw.includes(asset), `service worker shell misses ${asset}`);
   }
 });
@@ -54,7 +54,7 @@ test('strict CSP present, no analytics, no third-party origins in shell', () => 
   assert.match(html, /default-src 'self'/);
   assert.match(html, /object-src 'none'/);
   assert.match(html, /connect-src 'self'/);
-  const shell = ['index.html', 'js/app.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/model.js', 'js/theme.js', 'js/platform.js', 'sw.js']
+  const shell = ['index.html', 'js/app.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/model.js', 'js/theme.js', 'js/platform.js', 'js/sync.js', 'sw.js']
     .map(read).join('\n');
   for (const banned of ['google-analytics', 'googletagmanager', 'posthog', 'plausible', 'cloudflareinsights']) {
     assert.ok(!shell.toLowerCase().includes(banned), `analytics marker found: ${banned}`);
@@ -86,9 +86,9 @@ test('manifest is installable shaped and honest about scope', () => {
 
 test('version agrees across package, model, and service worker', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.version, '0.4.0');
-  assert.match(read('js/model.js'), /APP_VERSION = '0\.4\.0'/);
-  assert.match(read('index.html'), /v0\.4\.0/);
+  assert.equal(pkg.version, '0.5.0');
+  assert.match(read('js/model.js'), /APP_VERSION = '0\.5\.0'/);
+  assert.match(read('index.html'), /v0\.5\.0/);
 });
 
 test('v0.1.1 polish guards: focus rings, touch targets, immersive reader', () => {
@@ -128,7 +128,7 @@ test('v0.2 guards: PDF.js vendored, CSP documented, panel and state UI present',
   assert.match(html, /id="shortcuts-dialog"/);
   const pdf = read('js/pdf.js');
   assert.match(pdf, /vendor\/pdfjs-6\.5\.438/);
-  assert.match(pdf, /pdf\.worker\.min\.mjs\?v=0\.4\.0/);
+  assert.match(pdf, /pdf\.worker\.min\.mjs\?v=0\.5\.0/);
   assert.match(pdf, /enableXfa: false/);
   assert.match(pdf, /isEvalSupported: false/);
   const manifest = JSON.parse(read('vendor/pdfjs-6.5.438/assets.json'));
@@ -146,7 +146,7 @@ test('subpath safe: no root-absolute asset paths in shipped shell', () => {
   // reference must be relative. Root-absolute paths would 404 there.
   const shell = ['index.html', 'css/app.css', 'sw.js', 'manifest.webmanifest',
     'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js',
-    'js/db.js', 'js/theme.js', 'js/platform.js'];
+    'js/db.js', 'js/theme.js', 'js/platform.js', 'js/sync.js'];
   for (const rel of shell) {
     const text = read(rel);
     assert.doesNotMatch(text, /(?:src|href)="\/(?!\/)/, `root-absolute ref in ${rel}`);
@@ -189,20 +189,20 @@ test('workflows: CI gate and split Pages deploy, pinned actions', () => {
   }
 });
 
-test('v0.4 guards: shell budget, dialog labels, changelog', () => {
+test('v0.5 guards: shell budget, dialog labels, changelog', () => {
   const shellFiles = ['index.html', 'css/app.css', 'sw.js', 'manifest.webmanifest',
     'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js',
-    'js/db.js', 'js/theme.js', 'js/platform.js'];
+    'js/db.js', 'js/theme.js', 'js/platform.js', 'js/sync.js'];
   const total = shellFiles.reduce(
     (sum, rel) => sum + readFileSync(join(root, rel)).length, 0);
-  assert.ok(total < 240 * 1024, `first-party shell ${total} bytes over 240 KB budget`);
+  assert.ok(total < 288 * 1024, `first-party shell ${total} bytes over 288 KB budget`);
   const html = read('index.html');
   for (const match of html.matchAll(/<dialog id="([^"]+)"([^>]*)>/g)) {
     assert.match(match[2], /aria-labelledby="[^"]+"/, `dialog ${match[1]} unlabelled`);
   }
   assert.match(html, /id="page-scroll"[^>]*tabindex="0"/);
   const changelog = read('CHANGELOG.md');
-  for (const version of ['v0.1.0', 'v0.1.1', 'v0.2.0', 'v0.3.0', 'v0.4.0']) {
+  for (const version of ['v0.1.0', 'v0.1.1', 'v0.2.0', 'v0.3.0', 'v0.4.0', 'v0.5.0']) {
     assert.ok(changelog.includes(`## ${version}`), `changelog missing ${version}`);
   }
 });
