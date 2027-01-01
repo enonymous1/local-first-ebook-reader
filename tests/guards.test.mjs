@@ -139,3 +139,48 @@ test('v0.2 guards: PDF.js vendored, CSP documented, panel and state UI present',
   const sw = read('sw.js');
   assert.match(sw, /vendor\/pdfjs-6\.5\.438\/assets\.json/);
 });
+
+test('subpath safe: no root-absolute asset paths in shipped shell', () => {
+  // GitHub Pages serves from /local-first-ebook-reader/, so every asset
+  // reference must be relative. Root-absolute paths would 404 there.
+  const shell = ['index.html', 'css/app.css', 'sw.js', 'manifest.webmanifest',
+    'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js',
+    'js/db.js', 'js/theme.js'];
+  for (const rel of shell) {
+    const text = read(rel);
+    assert.doesNotMatch(text, /(?:src|href)="\/(?!\/)/, `root-absolute ref in ${rel}`);
+    assert.doesNotMatch(text, /url\(\s*['"]?\/(?!\/)/, `root-absolute url() in ${rel}`);
+    assert.doesNotMatch(text, /(?:from|import\()\s*['"]\/(?!\/)/, `root-absolute import in ${rel}`);
+  }
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(manifest.start_url, './');
+  assert.equal(manifest.scope, './');
+  assert.equal(manifest.id, './');
+  for (const icon of manifest.icons) assert.ok(!icon.src.startsWith('/'), `absolute icon ${icon.src}`);
+  const app = read('js/app.js');
+  assert.match(app, /serviceWorker\.register\(`sw\.js\?v=/, 'SW registration must be relative');
+  const sw = read('sw.js');
+  // Asset list entries, not substring checks like includes('/vendor/...').
+  assert.doesNotMatch(sw, /['"`]\/(?:js|css|icons|index\.html|manifest\.webmanifest)/, 'SW shell list must be relative');
+});
+
+test('workflows: CI gate and split Pages deploy, pinned actions', () => {
+  const ci = read('.github/workflows/ci.yml');
+  assert.match(ci, /push:\s*\n\s+branches: \[main\]/);
+  assert.match(ci, /pull_request:/);
+  assert.match(ci, /run: npm run gate/);
+  const pages = read('.github/workflows/pages.yml');
+  assert.match(pages, /validate:/);
+  assert.match(pages, /deploy:/);
+  assert.match(pages, /needs: validate/);
+  assert.match(pages, /pages: write/);
+  assert.match(pages, /id-token: write/);
+  assert.match(pages, /group: pages/);
+  assert.match(pages, /path: \./);
+  for (const text of [ci, pages]) {
+    for (const match of text.matchAll(/uses: (\S+)/g)) {
+      assert.match(match[1], /^actions\/[a-z-]+@v[0-9]+$/, `unpinned or non-actions-org action: ${match[1]}`);
+    }
+    assert.doesNotMatch(text, /npm (run build|ci|install)/, 'no build step, no dependency install');
+  }
+});

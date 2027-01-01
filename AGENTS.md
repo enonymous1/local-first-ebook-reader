@@ -1,8 +1,11 @@
 # AGENTS.md: local-first-ebook-reader
 
 Delta notes for this repo. Justin pushes and deploys; deliver a push zip
-plus delivery note. The GitHub repo is public; Pages is not enabled until
-Justin picks deployment.
+plus delivery note. The GitHub repo is public. Pages deploys from the
+Deploy workflow (validate gate, then publish repo root as-is, no build
+step) once Justin enables Settings, Pages, Source: GitHub Actions. See
+docs/workflows.md. All asset paths stay relative so the site works under
+the /local-first-ebook-reader/ subpath; guard tests enforce this.
 
 - Static site, no build step, vanilla JS modules. Gate: `npm run gate`
   (syntax check plus Node tests), unpiped, on the exact tree being
@@ -61,5 +64,5 @@ Justin picks deployment.
   until device-verified; label unverified claims.
 - Milestones: v0.2 PDF/CBZ, search, annotations, export/import, Tier 2
   library and panel UI. v0.3 share target, file handlers, directory
-  handles, duplicate and repair UI. v0.4 hardening and public deploy
-  decision. One combined commit per milestone.
+  handles, duplicate and repair UI. v0.4 hardening. One combined commit
+  per milestone.

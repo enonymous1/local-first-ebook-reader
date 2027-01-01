@@ -1,5 +1,7 @@
 # Local-First Ebook Reader
 
+[![CI](https://github.com/enonymous1/local-first-ebook-reader/actions/workflows/ci.yml/badge.svg)](https://github.com/enonymous1/local-first-ebook-reader/actions/workflows/ci.yml)
+
 A static, installable web reader for DRM-free EPUB, PDF, and CBZ files you
 already own. No account, no upload, no analytics, no third-party requests.
 Books are copied into browser storage on your device, identified by SHA-256
@@ -120,6 +122,15 @@ python3 -m http.server 8000
 Then open `http://localhost:8000/`. A secure context (localhost or HTTPS)
 is required for OPFS, service workers, and installability.
 
+## Deployment
+
+GitHub Pages serves the repo root as-is; there is no build step. The
+Deploy workflow validates with the full gate, then publishes. Live site:
+https://enonymous1.github.io/local-first-ebook-reader/ (goes live once
+Pages is enabled with Source: GitHub Actions and the workflow has run;
+until then that URL returns 404). Workflow details:
+[docs/workflows.md](docs/workflows.md).
+
 ## Develop
 
 No build step and no runtime dependencies. Vanilla JS modules, plus the
@@ -141,8 +152,7 @@ vendored PDF.js assets.
 
 - v0.3: Android share target, desktop file handlers, directory handles
   where File System Access exists, duplicate and repair UI.
-- v0.4: hardening, hostile corpus, accessibility pass, screenshot set,
-  public deploy decision.
+- v0.4: hardening, hostile corpus, accessibility pass, screenshot set.
 
 Sync and OPDS are post-MVP. Accounts, bookstore, DRM, recommendations, and
 conversion are out of scope.
