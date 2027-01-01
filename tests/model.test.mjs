@@ -8,6 +8,14 @@ import {
   applyOverlayEdit,
   progressRecord,
   formatBytes,
+  mergeReaderSettings,
+  sanitizeReaderSettings,
+  progressionToPosition,
+  chapterTicks,
+  chapterLabelFor,
+  placeholderCover,
+  importToastModel,
+  READER_SETTING_DEFAULTS,
 } from '../js/model.js';
 
 test('sha256Hex matches the known empty and abc vectors', async () => {
@@ -106,4 +114,87 @@ test('formatBytes', () => {
   assert.equal(formatBytes(512), '512 B');
   assert.equal(formatBytes(24518), '23.9 kB');
   assert.equal(formatBytes(7_787_763), '7.4 MB');
+});
+
+test('reader settings: defaults, global default, per-book wins, junk falls back', () => {
+  assert.deepEqual(mergeReaderSettings(null, null), { ...READER_SETTING_DEFAULTS });
+  const merged = mergeReaderSettings(
+    { fontFamily: 'serif', lineHeight: 1.8, pageTheme: 'sepia' },
+    { fontFamily: 'sans', fontScale: 1.3 },
+  );
+  assert.equal(merged.fontFamily, 'sans'); // per-book beats global
+  assert.equal(merged.lineHeight, 1.8); // global beats built-in
+  assert.equal(merged.pageTheme, 'sepia');
+  assert.equal(merged.fontScale, 1.3);
+  assert.equal(merged.margins, 'normal'); // untouched default
+  // Invalid values from an older or hand-edited record never break opening.
+  const junk = mergeReaderSettings({ fontFamily: 'comic', fontScale: 'big' }, { lineHeight: 99, alignment: 'center' });
+  assert.equal(junk.fontFamily, 'book');
+  assert.equal(junk.fontScale, 1);
+  assert.equal(junk.lineHeight, 2.2); // clamped
+  assert.equal(junk.alignment, 'book');
+  assert.deepEqual(sanitizeReaderSettings(null), {});
+  assert.deepEqual(sanitizeReaderSettings('nope'), {});
+});
+
+test('progress slider math round-trips with progressRecord progression', () => {
+  assert.deepEqual(progressionToPosition(0, 6), { spineIndex: 0, fraction: 0 });
+  assert.deepEqual(progressionToPosition(0.5, 6), { spineIndex: 3, fraction: 0 });
+  assert.deepEqual(progressionToPosition(1, 6), { spineIndex: 5, fraction: 1 });
+  assert.deepEqual(progressionToPosition(-2, 6), { spineIndex: 0, fraction: 0 });
+  assert.deepEqual(progressionToPosition(7, 6), { spineIndex: 5, fraction: 1 });
+  const pos = progressionToPosition(2.5 / 6, 6);
+  assert.equal(pos.spineIndex, 2);
+  assert.ok(Math.abs(pos.fraction - 0.5) < 1e-9);
+});
+
+test('chapter ticks dedupe, sort, and stay in range', () => {
+  const ticks = chapterTicks([3, 0, 3, 99, -1, 1.9], 6);
+  assert.deepEqual(ticks.map((t) => t.spineIndex), [0, 1, 3]);
+  assert.equal(ticks[0].percent, 0);
+  assert.equal(ticks[2].percent, 50);
+  assert.deepEqual(chapterTicks([], 6), []);
+  assert.deepEqual(chapterTicks(null, 6), []);
+});
+
+test('chapter label is the last contents entry at or before the position', () => {
+  const toc = [
+    { label: 'Chapter 1', spineIndex: 0 },
+    { label: 'Chapter 2', spineIndex: 2 },
+    { label: 'Chapter 3', spineIndex: 4 },
+  ];
+  assert.equal(chapterLabelFor(toc, 0), 'Chapter 1');
+  assert.equal(chapterLabelFor(toc, 3), 'Chapter 2');
+  assert.equal(chapterLabelFor(toc, 5), 'Chapter 3');
+  assert.equal(chapterLabelFor([], 2), 'Section 3');
+});
+
+test('placeholder cover is deterministic and typesets title and author', () => {
+  const a = placeholderCover('Marker Tales', 'Test Corpus');
+  const b = placeholderCover('Marker Tales', 'Someone Else');
+  assert.equal(a.hue, b.hue); // same title, same palette
+  assert.equal(a.title, 'Marker Tales');
+  assert.equal(a.author, 'Test Corpus');
+  assert.equal(placeholderCover('', '').title, 'Untitled');
+});
+
+test('import toast: clean run auto-dismisses, refusals and errors stick', () => {
+  const clean = importToastModel([
+    { kind: 'imported', message: 'a.epub: imported' },
+    { kind: 'duplicate', message: 'b.epub: already in library' },
+  ]);
+  assert.equal(clean.sticky, false);
+  assert.match(clean.summary, /1 imported, 1 already in library/);
+  assert.equal(clean.details.length, 2);
+
+  const refused = importToastModel([
+    { kind: 'imported', message: 'a.epub: imported' },
+    { kind: 'refused', message: 'c.pdf: PDF support arrives in v0.2' },
+  ]);
+  assert.equal(refused.sticky, true);
+  assert.match(refused.summary, /1 not imported/);
+
+  const failed = importToastModel([{ kind: 'error', message: 'x.epub: could not import' }]);
+  assert.equal(failed.sticky, true);
+  assert.equal(importToastModel([]).summary, 'Nothing to import.');
 });

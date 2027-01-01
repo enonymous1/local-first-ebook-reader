@@ -3,7 +3,7 @@
 // the storage health panel says which backend is in use.
 
 const DB_NAME = 'local-first-ebook-reader';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise = null;
 
@@ -11,12 +11,20 @@ function openDb() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
       const request = indexedDB.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = () => {
+      request.onupgradeneeded = (event) => {
         const db = request.result;
-        db.createObjectStore('books', { keyPath: 'sha256' });
-        db.createObjectStore('overlays', { keyPath: 'sha256' });
-        db.createObjectStore('progress', { keyPath: 'book' });
-        db.createObjectStore('blobs', { keyPath: 'key' });
+        // v1 stores, created only on a fresh database.
+        if (event.oldVersion < 1) {
+          db.createObjectStore('books', { keyPath: 'sha256' });
+          db.createObjectStore('overlays', { keyPath: 'sha256' });
+          db.createObjectStore('progress', { keyPath: 'book' });
+          db.createObjectStore('blobs', { keyPath: 'key' });
+        }
+        // v2 adds per-book reader settings. Existing records are untouched
+        // and books without a settings row use the global default.
+        if (event.oldVersion < 2) {
+          db.createObjectStore('settings', { keyPath: 'sha256' });
+        }
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -50,6 +58,10 @@ export const records = {
   putProgress: (record) => tx('progress', 'readwrite', (s) => s.put(record)),
   deleteProgress: (book) => tx('progress', 'readwrite', (s) => s.delete(book)),
   allProgress: () => tx('progress', 'readonly', (s) => s.getAll()),
+  getSettings: (sha256) => tx('settings', 'readonly', (s) => s.get(sha256)),
+  putSettings: (sha256, settings) =>
+    tx('settings', 'readwrite', (s) => s.put({ sha256, ...settings })),
+  deleteSettings: (sha256) => tx('settings', 'readwrite', (s) => s.delete(sha256)),
 };
 
 export function opfsAvailable() {

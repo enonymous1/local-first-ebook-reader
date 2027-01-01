@@ -2,15 +2,15 @@
 <html lang="en" data-theme="light" data-theme-mode="auto">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Local-First Ebook Reader</title>
 <meta name="description" content="Read your own DRM-free EPUB files in the browser. No account, no upload, no analytics. Books and reading state stay in browser storage on your device.">
 <meta name="theme-color" content="#faf6ee">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: about:; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; worker-src 'self'">
-<link rel="manifest" href="manifest.webmanifest?v=0.1.0">
-<link rel="icon" href="icons/icon-192.png?v=0.1.0" type="image/png">
-<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.1.0">
-<link rel="stylesheet" href="css/app.css?v=0.1.0">
+<link rel="manifest" href="manifest.webmanifest?v=0.1.1">
+<link rel="icon" href="icons/icon-192.png?v=0.1.1" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.1.1">
+<link rel="stylesheet" href="css/app.css?v=0.1.1">
 </head>
 <body>
 <header class="topbar">
@@ -22,7 +22,7 @@
     </div>
   </div>
   <div class="topbar-actions">
-    <button id="storage-button" class="ghost-button" type="button">Storage</button>
+    <button id="storage-button" class="ghost-button" type="button" aria-label="Storage health"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span class="storage-label">Storage</span></button>
     <div class="theme-picker">
       <button id="theme-button" class="icon-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Theme: Auto"></button>
       <div id="theme-menu" class="theme-menu" role="menu" hidden></div>
@@ -53,7 +53,19 @@
     <p><strong>Drop EPUB files here</strong> or use Import. Files are copied into browser storage on this device, identified by content hash, so renaming a file never loses your place. PDF and CBZ support arrives in v0.2.</p>
   </div>
 
-  <p id="import-report" class="import-report" role="status" aria-live="polite"></p>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <div class="toast-main">
+      <span id="toast-summary"></span>
+      <button id="toast-dismiss" type="button" class="ghost-button" aria-label="Dismiss message">Dismiss</button>
+    </div>
+    <details id="toast-details-wrap" hidden>
+      <summary>Details</summary>
+      <ul id="toast-details"></ul>
+    </details>
+  </div>
+  <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">
+    <p><strong>Drop EPUB files to import</strong><br>They are copied into browser storage on this device. Nothing is uploaded.</p>
+  </div>
 
   <section id="empty-state" class="empty-state" hidden>
     <h2>No books yet</h2>
@@ -64,28 +76,86 @@
 </main>
 
 <main id="reader-view" hidden>
-  <div class="reader-bar">
-    <button id="reader-back" type="button" class="ghost-button">Library</button>
-    <div class="reader-title">
-      <strong id="reader-book-title"></strong>
-      <span id="reader-position"></span>
-    </div>
-    <div class="reader-tools">
-      <button id="toc-button" type="button" class="ghost-button">Contents</button>
-      <button id="font-down" type="button" class="ghost-button" aria-label="Smaller text">A-</button>
-      <button id="font-up" type="button" class="ghost-button" aria-label="Larger text">A+</button>
-    </div>
-  </div>
-  <div class="reader-stage">
-    <nav id="toc-panel" class="toc-panel" aria-label="Table of contents" hidden></nav>
+  <div class="reader-stage" id="reader-stage">
     <iframe id="reader-frame" title="Book content" sandbox="allow-same-origin"></iframe>
     <button id="page-prev" class="page-zone page-prev" type="button" aria-label="Previous page"></button>
     <button id="page-next" class="page-zone page-next" type="button" aria-label="Next page"></button>
-  </div>
-  <div class="reader-footer">
-    <button id="footer-prev" type="button">Previous</button>
-    <span id="reader-progress-label"></span>
-    <button id="footer-next" type="button">Next</button>
+    <div id="reader-hint" class="reader-hint" hidden>
+      <p>Tap the edges or swipe to turn pages.<br>Tap the center to show or hide the controls.</p>
+      <button id="reader-hint-dismiss" type="button">Got it</button>
+    </div>
+    <nav id="toc-panel" class="toc-panel" aria-label="Table of contents" hidden></nav>
+    <section id="reader-settings" class="reader-settings" aria-label="Reading settings" hidden>
+      <h2>Reading settings</h2>
+      <div class="setting-row">
+        <span id="setting-size-label">Text size</span>
+        <div class="setting-controls">
+          <button id="font-down" type="button" class="ghost-button" aria-label="Smaller text">A-</button>
+          <button id="font-up" type="button" class="ghost-button" aria-label="Larger text">A+</button>
+        </div>
+      </div>
+      <label class="setting-row">Font
+        <select id="setting-font-family">
+          <option value="book">Book's own</option>
+          <option value="serif">Serif</option>
+          <option value="sans">Sans</option>
+        </select>
+      </label>
+      <label class="setting-row">Line height
+        <input id="setting-line-height" type="range" min="1.2" max="2.2" step="0.1">
+      </label>
+      <label class="setting-row">Margins
+        <select id="setting-margins">
+          <option value="narrow">Narrow</option>
+          <option value="normal">Normal</option>
+          <option value="wide">Wide</option>
+        </select>
+      </label>
+      <label class="setting-row">Alignment
+        <select id="setting-alignment">
+          <option value="book">Book's own</option>
+          <option value="left">Left</option>
+          <option value="justify">Justified</option>
+        </select>
+      </label>
+      <label class="setting-row">Page theme
+        <select id="setting-page-theme">
+          <option value="auto">Auto (follow app)</option>
+          <option value="light">Light</option>
+          <option value="sepia">Sepia</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <p class="setting-note">Settings are remembered for this book.</p>
+      <div class="setting-actions">
+        <button id="setting-make-default" type="button" class="ghost-button">Use as default for new books</button>
+        <button id="setting-reset" type="button" class="ghost-button">Reset this book</button>
+      </div>
+    </section>
+    <div class="reader-chrome reader-chrome-top" id="reader-chrome-top">
+      <button id="reader-back" type="button" class="ghost-button" aria-label="Back to library">&#8592; Library</button>
+      <div class="reader-title">
+        <strong id="reader-book-title"></strong>
+        <span id="reader-position"></span>
+      </div>
+      <div class="reader-tools">
+        <button id="toc-button" type="button" class="ghost-button" aria-expanded="false">Contents</button>
+        <button id="settings-button" type="button" class="ghost-button" aria-expanded="false" aria-label="Reading settings">Aa</button>
+      </div>
+    </div>
+    <div class="reader-chrome reader-chrome-bottom" id="reader-chrome-bottom">
+      <button id="footer-prev" type="button" class="ghost-button" aria-label="Previous page">&#8592;</button>
+      <div class="scrubber">
+        <div class="scrubber-label" id="scrubber-label" aria-live="polite"></div>
+        <div class="scrubber-track">
+          <div class="scrubber-ticks" id="scrubber-ticks" aria-hidden="true"></div>
+          <input id="progress-slider" type="range" min="0" max="1000" step="1" value="0"
+                 aria-label="Reading progress">
+        </div>
+      </div>
+      <span id="reader-progress-label"></span>
+      <button id="footer-next" type="button" class="ghost-button" aria-label="Next page">&#8594;</button>
+    </div>
   </div>
 </main>
 
@@ -137,10 +207,10 @@
 </dialog>
 
 <footer class="site-footer">
-  <span>Local-First Ebook Reader v0.1.0. EPUB only in this version; PDF and CBZ land in v0.2.</span>
+  <span>Local-First Ebook Reader v0.1.1. EPUB only in this version; PDF and CBZ land in v0.2.</span>
   <a href="https://github.com/enonymous1/local-first-ebook-reader" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
 </footer>
 
-<script type="module" src="js/app.js?v=0.1.0"></script>
+<script type="module" src="js/app.js?v=0.1.1"></script>
 </body>
 </html>

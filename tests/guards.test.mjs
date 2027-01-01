@@ -27,14 +27,14 @@ test('no em dashes anywhere in shipped text', () => {
 test('every shipped JS/CSS asset reference carries the version query', () => {
   const html = read('index.html');
   for (const match of html.matchAll(/(?:src|href)="((?:js|css|icons)\/[^"]+)"/g)) {
-    assert.match(match[1], /\?v=0\.1\.0$/, `unversioned asset in index.html: ${match[1]}`);
+    assert.match(match[1], /\?v=0\.1\.1$/, `unversioned asset in index.html: ${match[1]}`);
   }
   const app = read('js/app.js');
   for (const match of app.matchAll(/from '(\.\/[^']+)'/g)) {
-    assert.match(match[1], /\?v=0\.1\.0$/, `unversioned import in app.js: ${match[1]}`);
+    assert.match(match[1], /\?v=0\.1\.1$/, `unversioned import in app.js: ${match[1]}`);
   }
   const sw = read('sw.js');
-  assert.match(sw, /const VERSION = '0\.1\.0'/);
+  assert.match(sw, /const VERSION = '0\.1\.1'/);
   for (const asset of ['css/app.css', 'js/app.js', 'js/model.js', 'js/epub.js', 'js/db.js', 'js/theme.js']) {
     assert.ok(sw.includes(asset), `service worker shell misses ${asset}`);
   }
@@ -85,7 +85,28 @@ test('manifest is installable shaped and honest about scope', () => {
 
 test('version agrees across package, model, and service worker', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.version, '0.1.0');
-  assert.match(read('js/model.js'), /APP_VERSION = '0\.1\.0'/);
-  assert.match(read('index.html'), /v0\.1\.0/);
+  assert.equal(pkg.version, '0.1.1');
+  assert.match(read('js/model.js'), /APP_VERSION = '0\.1\.1'/);
+  assert.match(read('index.html'), /v0\.1\.1/);
+});
+
+test('v0.1.1 polish guards: focus rings, touch targets, immersive reader', () => {
+  const css = read('css/app.css');
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(css, /safe-area-inset/);
+  assert.match(css, /min-height: 44px/);
+  assert.match(css, /object-fit: cover/);
+  const html = read('index.html');
+  assert.match(html, /id="progress-slider"[^>]*aria-label="Reading progress"/);
+  assert.match(html, /id="toast"[^>]*role="status"/);
+  assert.match(html, /id="drop-overlay"/);
+  assert.match(html, /id="reader-hint"/);
+  assert.match(html, /id="setting-page-theme"/);
+  assert.ok(html.includes('Sepia'));
+  // App title and tagline live in the library topbar only; the reader
+  // chrome carries back, book title, contents, and settings.
+  const reader = html.slice(html.indexOf('id="reader-view"'));
+  assert.ok(!reader.includes('tagline'));
+  assert.match(reader, /id="settings-button"[^>]*aria-label="Reading settings"/);
 });

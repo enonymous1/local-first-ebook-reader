@@ -2,7 +2,7 @@
 // never in Cache Storage. Bump VERSION with every release; asset URLs in
 // the shell carry the same version as a cache-busting query.
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const CACHE = `lfer-shell-${VERSION}`;
 const ASSETS = [
   './',

@@ -27,7 +27,10 @@ plus delivery note. Private until v0.4 by his pick.
   noopener. No em dashes in code, copy, or docs.
 - Destructive actions name what will go and confirm. Removing a book
   offers keep-reading-state.
-- Honest scope in copy: v0.1 is EPUB only. PDF/CBZ import gets a not-yet
+- Reader settings are per book (IndexedDB `settings` store, DB v2) over a
+  global default in localStorage; invalid fields fall back cleanly.
+  Sepia is a reader page theme only; the app theme stays Light/Dark/Auto.
+- Honest scope in copy: v0.1.x is EPUB only. PDF/CBZ import gets a not-yet
   message. Do not claim Android share target, file handlers, or
   screen-off TTS until device-verified; label unverified claims.
 - Milestones: v0.2 PDF/CBZ, search, annotations, export/import.
