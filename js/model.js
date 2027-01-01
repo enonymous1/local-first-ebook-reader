@@ -1,7 +1,7 @@
 // Pure model logic: identity, import decisions, metadata overlay, progress.
 // No DOM, no storage. Unit tested in tests/model.test.mjs.
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 
 export async function sha256Hex(buffer) {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer);

@@ -7,7 +7,7 @@ already own. No account, no upload, no analytics, no third-party requests.
 Books are copied into browser storage on your device, identified by SHA-256
 content hash, so renaming a file never loses your place, notes, or edits.
 
-Version 0.3.0. EPUB is reflowable or fixed layout page by page. PDF uses
+Version 0.4.0. EPUB is reflowable or fixed layout page by page. PDF uses
 vendored PDF.js with outline, thumbnails, zoom, text selection, search, and
 highlights where a text layer exists. Scanned PDFs are labeled as having no
 text layer, with search, selection, and highlighting honestly unavailable on
@@ -69,17 +69,22 @@ wide screens.
 
 ## Screenshots
 
-Seeded with the generated test corpus, headless Chromium, v0.3.0.
+Seeded with the generated test corpus, headless Chromium, v0.4.0.
+Screenshots open full-size.
 
 | Library, light | Library, dark |
 | --- | --- |
-| ![Library in light theme](docs/screenshots/library-light-desktop-v030.png) | ![Library in dark theme](docs/screenshots/library-dark-desktop-v030.png) |
-| Folder import choice | Annotation repair |
-| ![Folder import dialog](docs/screenshots/folder-import-v030.png) | ![Repair panel](docs/screenshots/repair-panel-v030.png) |
+| [![Library in light theme](docs/screenshots/library-light-desktop-v040.png)](docs/screenshots/library-light-desktop-v040.png) | [![Library in dark theme](docs/screenshots/library-dark-desktop-v040.png)](docs/screenshots/library-dark-desktop-v040.png) |
+| Reader, light | Reader, dark |
+| [![Reader in light theme](docs/screenshots/reader-light-desktop-v040.png)](docs/screenshots/reader-light-desktop-v040.png) | [![Reader in dark theme](docs/screenshots/reader-dark-desktop-v040.png)](docs/screenshots/reader-dark-desktop-v040.png) |
 | Library, mobile | Reader, mobile |
-| ![Library on a mobile viewport](docs/screenshots/library-light-mobile-v030.png) | ![Reader on a mobile viewport](docs/screenshots/reader-light-mobile-v030.png) |
+| [![Library on a mobile viewport](docs/screenshots/library-light-mobile-v040.png)](docs/screenshots/library-light-mobile-v040.png) | [![Reader on a mobile viewport](docs/screenshots/reader-light-mobile-v040.png)](docs/screenshots/reader-light-mobile-v040.png) |
+| PDF reader | CBZ reader |
+| [![PDF reader](docs/screenshots/pdf-reader-v040.png)](docs/screenshots/pdf-reader-v040.png) | [![CBZ reader](docs/screenshots/cbz-reader-v040.png)](docs/screenshots/cbz-reader-v040.png) |
+| Search panel | Highlights panel |
+| [![Search panel](docs/screenshots/search-panel-v040.png)](docs/screenshots/search-panel-v040.png) | [![Highlights panel](docs/screenshots/highlights-panel-v040.png)](docs/screenshots/highlights-panel-v040.png) |
 
-More states: [duplicate import report with Open action](docs/screenshots/duplicate-toast-v030.png).
+More states: [storage health in dark theme](docs/screenshots/storage-dark-desktop-v040.png).
 
 ## Platform integration, exactly
 
@@ -116,10 +121,35 @@ More states: [duplicate import report with Open action](docs/screenshots/duplica
 ## Security
 
 EPUB content is untrusted HTML. Chapters render in a sandboxed iframe
-without script permission, under a strict Content-Security-Policy. Scripts,
-event handlers, forms, embedded objects, and remote resources in book
-content are stripped or blocked by default. Archive entry count and expanded
-size are capped.
+without script permission, under a strict Content-Security-Policy
+(`default-src 'self'`, `object-src 'none'`, `connect-src 'self'`,
+`form-action 'none'`). Scripts, event handlers in every quoting form,
+forms, embedded objects, SVG script and SMIL, dangerous URL schemes
+(`javascript:`, `vbscript:`, `data:text/html`), remote images, srcset
+candidates, CSS imports, and remote fonts in book content are stripped or
+blocked by default, and book CSS cannot break out of its style element.
+
+Archive limits are enforced on declared sizes and on actual expanded
+bytes, so a lying header cannot expand past them in memory: at most 4,000
+entries, 64 MB per entry, 256 MB total expanded, and a deflate ratio cap
+of 100 for entries over 1 MB. Path traversal and absolute entry names,
+duplicate entry names, and zip-encrypted entries are refused with a named
+reason. The hostile corpus under `tests/fixtures/hostile/` (21 generated
+fixtures, reproducible from `make-hostile.mjs`) covers script and handler
+injection, remote resources, embeds, SVG, CSS breakout, zip bombs, lying
+headers, traversal, duplicates, malformed packages, DRM encryption, and
+hostile CBZ and PDF files; every fixture has a test asserting the safe
+outcome.
+
+Accessibility: axe-core reports zero violations across library, reader,
+search panel, storage dialog, and shortcuts dialog in light and dark
+themes (headless Chromium, v0.4.0). Dialogs are labelled, focus is
+visible, and the full import-to-reading flow is keyboard reachable.
+Real assistive technology is not yet device-verified.
+
+Performance budget: the first-party shell (HTML, CSS, JS, service worker,
+manifest, excluding vendored PDF.js) stays under 240 KB uncompressed,
+guard-tested. It is about 219 KB at v0.4.0.
 
 PDF rendering uses Mozilla PDF.js 6.5.438, vendored under
 `vendor/pdfjs-6.5.438/` with its Apache-2.0 license and asset manifest. No
@@ -143,8 +173,10 @@ is required for OPFS, service workers, and installability.
 
 ## Deployment
 
-GitHub Pages serves the repo root as-is; there is no build step. The
-Deploy workflow validates with the full gate, then publishes. Live site: https://enonymous1.github.io/local-first-ebook-reader/ Workflow details:
+GitHub Pages serves the staged site; there is no build step. The Deploy
+workflow validates with the full gate, stages the shipped files (tests,
+fixtures, docs, and repo plumbing stay out of the artifact), then
+publishes. Live site: https://enonymous1.github.io/local-first-ebook-reader/ Workflow details:
 [docs/workflows.md](docs/workflows.md).
 
 ## Develop
@@ -160,18 +192,20 @@ Tests cover hash identity, import dedupe, metadata overlay preservation,
 progress and annotation record shapes, state export and merge conflicts,
 search sections, library sort and filters, storage warnings, share target
 and file handler shapes, directory import planning, update version logic,
-repair re-anchoring, CBZ page order
-and ComicInfo parsing, database migration planning, EPUB parsing against a
-generated corpus fixture, hostile-HTML sanitizing, and guard tests for em
-dashes, cache-busting, external links, CSP, sandbox, manifest shape, and
-vendored PDF.js assets.
+repair re-anchoring, CBZ page order and ComicInfo parsing, database
+migration planning, EPUB parsing against a generated corpus fixture, the
+21-fixture hostile corpus, and guard tests for em dashes, cache-busting,
+external links, CSP, sandbox, manifest shape, dialog labels, shell size
+budget, Pages staging exclusions, and vendored PDF.js assets.
 
 ## Roadmap
 
-- v0.4: hardening, hostile corpus, accessibility pass, screenshot set.
+The MVP spec is complete at v0.4.0: library and EPUB reading (v0.1),
+PDF, CBZ, search, annotations, and portable state (v0.2), platform
+integration (v0.3), and hardening (v0.4). See [CHANGELOG.md](CHANGELOG.md).
 
-Sync and OPDS are post-MVP. Accounts, bookstore, DRM, recommendations, and
-conversion are out of scope.
+Sync and OPDS are post-MVP options, not yet built. Accounts, bookstore,
+DRM, recommendations, and conversion are out of scope.
 
 ## License
 

@@ -4,9 +4,28 @@
 // objects, and remote resources are stripped before rendering. The iframe
 // also runs without allow-scripts, so stripped or not, book code cannot run.
 
-const MAX_ENTRIES = 4000;
-const MAX_ENTRY_BYTES = 64 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+// Archive limits, enforced on declared sizes before extraction and on
+// actual bytes during extraction (a header can lie). Documented in README.
+export const ARCHIVE_LIMITS = {
+  maxEntries: 4000,
+  maxEntryBytes: 64 * 1024 * 1024,
+  maxTotalBytes: 256 * 1024 * 1024,
+  // Deflate ratio cap for entries large enough for the ratio to mean
+  // anything. Real book text and images stay far below this; zip bombs
+  // run into the thousands.
+  maxRatio: 100,
+  ratioFloorBytes: 1024 * 1024,
+};
+
+export const DRM_EPUB_MESSAGE =
+  'This EPUB is DRM locked (encrypted content). This reader handles ' +
+  'DRM-free files only, so the book was not imported.';
+
+function isUnsafeEntryName(name) {
+  const normalized = String(name).replace(/\\/g, '/');
+  if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) return true;
+  return normalized.split('/').some((part) => part === '..');
+}
 
 export function parseZipEntries(buffer) {
   const view = new DataView(buffer);
@@ -18,15 +37,18 @@ export function parseZipEntries(buffer) {
   }
   if (eocd < 0) throw new Error('Not a zip file (no end of central directory).');
   const count = view.getUint16(eocd + 10, true);
-  if (count > MAX_ENTRIES) throw new Error(`Archive has too many entries (${count}).`);
+  if (count > ARCHIVE_LIMITS.maxEntries) {
+    throw new Error(`Archive has too many entries (${count}, limit ${ARCHIVE_LIMITS.maxEntries}).`);
+  }
   let offset = view.getUint32(eocd + 16, true);
   const entries = new Map();
   const decoder = new TextDecoder();
   let total = 0;
   for (let n = 0; n < count; n += 1) {
-    if (view.getUint32(offset, true) !== 0x02014b50) {
+    if (offset + 46 > bytes.length || view.getUint32(offset, true) !== 0x02014b50) {
       throw new Error('Corrupt zip central directory.');
     }
+    const flags = view.getUint16(offset + 8, true);
     const method = view.getUint16(offset + 10, true);
     const compressedSize = view.getUint32(offset + 20, true);
     const uncompressedSize = view.getUint32(offset + 24, true);
@@ -35,12 +57,28 @@ export function parseZipEntries(buffer) {
     const commentLen = view.getUint16(offset + 32, true);
     const localOffset = view.getUint32(offset + 42, true);
     const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLen));
-    if (uncompressedSize > MAX_ENTRY_BYTES) {
+    if (isUnsafeEntryName(name)) {
+      throw new Error(`Archive entry name escapes the archive: ${name}`);
+    }
+    if (flags & 0x1) {
+      throw new Error(`Archive entry is encrypted and cannot be read: ${name}`);
+    }
+    if (uncompressedSize > ARCHIVE_LIMITS.maxEntryBytes) {
       throw new Error(`Archive entry too large: ${name}`);
     }
+    if (uncompressedSize > ARCHIVE_LIMITS.ratioFloorBytes &&
+        compressedSize > 0 &&
+        uncompressedSize / compressedSize > ARCHIVE_LIMITS.maxRatio) {
+      throw new Error(`Archive entry expands at a suspicious ratio (possible zip bomb): ${name}`);
+    }
     total += uncompressedSize;
-    if (total > MAX_TOTAL_BYTES) throw new Error('Archive expands past the size limit.');
+    if (total > ARCHIVE_LIMITS.maxTotalBytes) {
+      throw new Error('Archive expands past the size limit.');
+    }
     if (!name.endsWith('/')) {
+      if (entries.has(name)) {
+        throw new Error(`Archive has duplicate entries for ${name}; refusing to guess which is real.`);
+      }
       entries.set(name, { name, method, compressedSize, uncompressedSize, localOffset });
     }
     offset += 46 + nameLen + extraLen + commentLen;
@@ -59,12 +97,41 @@ export async function extractEntry(buffer, entry) {
   const extraLen = view.getUint16(off + 28, true);
   const start = off + 30 + nameLen + extraLen;
   const compressed = bytes.subarray(start, start + entry.compressedSize);
-  if (entry.method === 0) return compressed.slice();
+  if (compressed.length !== entry.compressedSize) {
+    throw new Error(`Truncated archive entry: ${entry.name}`);
+  }
+  if (entry.method === 0) {
+    if (compressed.length !== entry.uncompressedSize) {
+      throw new Error(`Archive entry size does not match its header: ${entry.name}`);
+    }
+    return compressed.slice();
+  }
   if (entry.method === 8) {
+    // Stream with a hard cap: the header sizes were checked, but a lying
+    // header must not expand past the per-entry limit in memory.
     const stream = new Blob([compressed])
       .stream()
       .pipeThrough(new DecompressionStream('deflate-raw'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    const reader = stream.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > ARCHIVE_LIMITS.maxEntryBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`Archive entry expands past the size limit: ${entry.name}`);
+      }
+      chunks.push(value);
+    }
+    if (total !== entry.uncompressedSize) {
+      throw new Error(`Archive entry size does not match its header: ${entry.name}`);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const chunk of chunks) { out.set(chunk, at); at += chunk.length; }
+    return out;
   }
   throw new Error(`Unsupported zip compression method ${entry.method} in ${entry.name}`);
 }
@@ -204,18 +271,42 @@ export function parseNcxToc(xml, ncxPath) {
 
 // Strip anything that can run code, load remote content, or submit data.
 // Returns the cleaned body HTML plus a count of blocked remote resources.
+// Defense in depth: the reader iframe also runs without allow-scripts and
+// the shell CSP blocks remote loads, so a sanitizer miss stays inert.
 export function sanitizeChapterHtml(html) {
   let blockedRemote = 0;
   let out = String(html || '');
-  out = out.replace(/<script\b[\s\S]*?<\/script\s*>/gi, '');
-  out = out.replace(/<(iframe|object|embed|form|base|meta|link|title)\b[^>]*>/gi, '');
-  out = out.replace(/<\/(iframe|object|form)\s*>/gi, '');
+  // Elements that execute, embed, or navigate. Content included where the
+  // element has a body; the rest are void or handled by the tag strip.
+  out = out.replace(/<(script|iframe|object|form|template|noscript|foreignObject)\b[\s\S]*?<\/\1\s*>/gi, '');
+  out = out.replace(/<\/?(embed|base|meta|link|title|frame|frameset|applet|animate|set)\b[^>]*>/gi, '');
+  out = out.replace(/<\/(iframe|object|form|template|noscript)\s*>/gi, '');
+  // Event handlers in every quoting form, including unquoted.
   out = out.replace(/\son[a-z]+\s*=\s*"[^"]*"/gi, '');
   out = out.replace(/\son[a-z]+\s*=\s*'[^']*'/gi, '');
-  out = out.replace(/\s(?:href|src|xlink:href)\s*=\s*"\s*javascript:[^"]*"/gi, '');
-  out = out.replace(/\s(?:href|src|xlink:href)\s*=\s*'\s*javascript:[^']*'/gi, '');
+  out = out.replace(/\son[a-z]+\s*=\s*[^\s>"']+/gi, '');
+  // Dangerous URL schemes in any URL-bearing attribute, any quoting.
+  const urlAttrs = 'href|src|xlink:href|action|formaction|cite|poster|background|data|ping|manifest';
+  const badScheme = '(?:javascript|vbscript|data\\s*:\\s*(?:text/html|application/xhtml))';
+  out = out.replace(new RegExp(`\\s(?:${urlAttrs})\\s*=\\s*"\\s*${badScheme}[^"]*"`, 'gi'), '');
+  out = out.replace(new RegExp(`\\s(?:${urlAttrs})\\s*=\\s*'\\s*${badScheme}[^']*'`, 'gi'), '');
+  out = out.replace(new RegExp(`\\s(?:${urlAttrs})\\s*=\\s*${badScheme}[^\\s>"']*`, 'gi'), '');
+  // srcset can smuggle remote candidates past a src check.
+  out = out.replace(/\ssrcset\s*=\s*"[^"]*"/gi, (m) => {
+    if (/(?:https?:)?\/\//i.test(m)) blockedRemote += 1;
+    return '';
+  });
+  out = out.replace(/\ssrcset\s*=\s*'[^']*'/gi, (m) => {
+    if (/(?:https?:)?\/\//i.test(m)) blockedRemote += 1;
+    return '';
+  });
+  // Remote media sources, quoted or not.
   out = out.replace(
-    /(<(?:img|image|audio|video|source|track)\b[^>]*?\s(?:src|href|xlink:href)\s*=\s*")\s*(?:https?:)?\/\/[^"]*(")/gi,
+    /(<(?:img|image|audio|video|source|track|input)\b[^>]*?\s(?:src|href|xlink:href|poster)\s*=\s*")\s*(?:https?:)?\/\/[^"]*(")/gi,
+    (_, pre, post) => { blockedRemote += 1; return `${pre}${post} data-blocked-remote="1"`; },
+  );
+  out = out.replace(
+    /(<(?:img|image|audio|video|source|track|input)\b[^>]*?\s(?:src|href|xlink:href|poster)\s*=\s*')\s*(?:https?:)?\/\/[^']*(')/gi,
     (_, pre, post) => { blockedRemote += 1; return `${pre}${post} data-blocked-remote="1"`; },
   );
   out = out.replace(/url\(\s*['"]?\s*(?:https?:)?\/\/[^)]*\)/gi, () => {
@@ -223,6 +314,42 @@ export function sanitizeChapterHtml(html) {
     return 'none';
   });
   return { html: out, blockedRemote };
+}
+
+// Book stylesheets are inlined into a <style> element, so they get their
+// own pass: no imports, no remote urls, no legacy script vectors, and no
+// breaking out of the style element.
+export function sanitizeCss(css) {
+  let blockedRemote = 0;
+  let out = String(css || '');
+  out = out.replace(/<\/style/gi, '<\\/style');
+  out = out.replace(/<\/?script\b[^>]*>/gi, '');
+  out = out.replace(/<!--/g, '');
+  out = out.replace(/@import[^;]+;/gi, () => { blockedRemote += 1; return ''; });
+  out = out.replace(/url\(\s*['"]?\s*(?:https?:)?\/\/[^)]*\)/gi, () => {
+    blockedRemote += 1;
+    return 'none';
+  });
+  out = out.replace(/url\(\s*['"]?\s*(?:javascript|data\s*:\s*text\/html)[^)]*\)/gi, 'none');
+  out = out.replace(/expression\s*\([^)]*\)/gi, 'none');
+  out = out.replace(/(?:behavior|-moz-binding)\s*:[^;]+;?/gi, '');
+  return { css: out, blockedRemote };
+}
+
+// Font obfuscation (IDPF/Adobe) also uses encryption.xml and is not DRM;
+// encrypted content items are. Returns true only for the DRM case.
+export function hasDrmEncryption(encryptionXml) {
+  const xml = String(encryptionXml || '');
+  if (!/EncryptedData/i.test(xml)) return false;
+  const fontAlgorithms = /http:\/\/www\.idpf\.org\/2008\/embedding|http:\/\/ns\.adobe\.com\/pdf\/enc#RC/i;
+  for (const block of xml.matchAll(/<[^>]*EncryptedData\b[\s\S]*?<\/[^>]*EncryptedData\s*>/gi)) {
+    const algorithm = /EncryptionMethod[^>]*Algorithm="([^"]*)"/i.exec(block[0]);
+    const uri = /CipherReference[^>]*URI="([^"]*)"/i.exec(block[0]);
+    const isFont = (algorithm && fontAlgorithms.test(algorithm[1])) ||
+      (uri && /\.(ttf|otf|woff2?|eot)$/i.test(uri[1].split('#')[0]));
+    if (!isFont) return true;
+  }
+  return false;
 }
 
 export function htmlToText(html) {
@@ -253,6 +380,12 @@ export class EpubBook {
 
   static async open(buffer) {
     const entries = parseZipEntries(buffer);
+    const encryptionEntry = entries.get('META-INF/encryption.xml');
+    if (encryptionEntry) {
+      const encryptionXml = new TextDecoder()
+        .decode(await extractEntry(buffer, encryptionEntry));
+      if (hasDrmEncryption(encryptionXml)) throw new Error(DRM_EPUB_MESSAGE);
+    }
     const containerEntry = entries.get('META-INF/container.xml');
     if (!containerEntry) throw new Error('Not an EPUB: META-INF/container.xml is missing.');
     const decoder = new TextDecoder();
@@ -304,6 +437,7 @@ export class EpubBook {
     const baseDir = dirOf(item.href);
     // Inline local stylesheets, dropping remote references inside them.
     let bookCss = '';
+    let blockedCss = 0;
     for (const match of raw.matchAll(/<link\b[^>]*>/gi)) {
       const tag = match[0];
       if (!/rel="stylesheet"/i.test(tag)) continue;
@@ -311,9 +445,13 @@ export class EpubBook {
       const cssEntry = this.entries.get(href);
       if (!cssEntry) continue;
       const css = decoder.decode(await extractEntry(this.buffer, cssEntry));
-      bookCss += sanitizeChapterHtml(css).html.replace(/@import[^;]+;/gi, '') + '\n';
+      const cleaned = sanitizeCss(css);
+      blockedCss += cleaned.blockedRemote;
+      bookCss += cleaned.css + '\n';
     }
-    const { html: cleanBody, blockedRemote } = sanitizeChapterHtml(extractBody(raw));
+    const { html: cleanBody, blockedRemote: blockedBody } =
+      sanitizeChapterHtml(extractBody(raw));
+    const blockedRemote = blockedBody + blockedCss;
     // Rewrite local image sources to blob URLs from the archive.
     let body = cleanBody;
     const imgRefs = [...body.matchAll(/(<img\b[^>]*?\ssrc=")([^"]*)(")/gi)];

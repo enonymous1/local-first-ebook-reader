@@ -7,10 +7,10 @@
 <meta name="description" content="Read your own DRM-free EPUB, PDF, and CBZ files in the browser. No account, no upload, no analytics. Books and reading state stay in browser storage on your device.">
 <meta name="theme-color" content="#faf6ee">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: about:; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; worker-src 'self'">
-<link rel="manifest" href="manifest.webmanifest?v=0.3.0">
-<link rel="icon" href="icons/icon-192.png?v=0.3.0" type="image/png">
-<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.3.0">
-<link rel="stylesheet" href="css/app.css?v=0.3.0">
+<link rel="manifest" href="manifest.webmanifest?v=0.4.0">
+<link rel="icon" href="icons/icon-192.png?v=0.4.0" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.4.0">
+<link rel="stylesheet" href="css/app.css?v=0.4.0">
 </head>
 <body>
 <header class="topbar">
@@ -122,7 +122,7 @@
   <div class="reader-stage" id="reader-stage">
     <iframe id="reader-frame" title="Book content" sandbox="allow-same-origin"></iframe>
     <div id="page-surface" class="page-surface" hidden>
-      <div id="page-scroll" class="page-scroll">
+      <div id="page-scroll" class="page-scroll" tabindex="0" aria-label="Page, scrollable">
         <div id="page-sheet" class="page-sheet">
           <canvas id="page-canvas" aria-label="Book page"></canvas>
           <div id="highlight-layer" class="highlight-layer" aria-hidden="true"></div>
@@ -282,7 +282,7 @@
   </div>
 </main>
 
-<dialog id="folder-dialog">
+<dialog id="folder-dialog" aria-labelledby="folder-dialog-title">
   <form method="dialog" class="dialog-card">
     <h2 id="folder-dialog-title">Import folder</h2>
     <div id="folder-dialog-body"></div>
@@ -300,9 +300,9 @@
   </form>
 </dialog>
 
-<dialog id="storage-dialog">
+<dialog id="storage-dialog" aria-labelledby="storage-dialog-title">
   <form method="dialog" class="dialog-card">
-    <h2>Storage health</h2>
+    <h2 id="storage-dialog-title">Storage health</h2>
     <div id="storage-body"></div>
     <div class="dialog-actions">
       <button id="persist-button" type="button">Request persistent storage</button>
@@ -311,7 +311,7 @@
   </form>
 </dialog>
 
-<dialog id="book-dialog">
+<dialog id="book-dialog" aria-labelledby="book-dialog-title">
   <form method="dialog" class="dialog-card" id="book-form">
     <h2 id="book-dialog-title">Book details</h2>
     <div id="book-dialog-body"></div>
@@ -334,9 +334,9 @@
   </form>
 </dialog>
 
-<dialog id="remove-dialog">
+<dialog id="remove-dialog" aria-labelledby="remove-dialog-title">
   <form method="dialog" class="dialog-card">
-    <h2>Remove this book?</h2>
+    <h2 id="remove-dialog-title">Remove this book?</h2>
     <p id="remove-text"></p>
     <label class="check-row">
       <input id="keep-state" type="checkbox" checked>
@@ -349,7 +349,7 @@
   </form>
 </dialog>
 
-<dialog id="note-dialog">
+<dialog id="note-dialog" aria-labelledby="note-dialog-title">
   <form method="dialog" class="dialog-card">
     <h2 id="note-dialog-title">Add note</h2>
     <blockquote id="note-quote"></blockquote>
@@ -366,9 +366,9 @@
   </form>
 </dialog>
 
-<dialog id="shortcuts-dialog">
+<dialog id="shortcuts-dialog" aria-labelledby="shortcuts-dialog-title">
   <form method="dialog" class="dialog-card">
-    <h2>Keyboard shortcuts</h2>
+    <h2 id="shortcuts-dialog-title">Keyboard shortcuts</h2>
     <table class="storage-table">
       <tr><th>Right arrow or Space</th><td>Next page</td></tr>
       <tr><th>Left arrow</th><td>Previous page</td></tr>
@@ -383,9 +383,9 @@
   </form>
 </dialog>
 
-<dialog id="export-dialog">
+<dialog id="export-dialog" aria-labelledby="export-dialog-title">
   <form method="dialog" class="dialog-card">
-    <h2>Export reading state</h2>
+    <h2 id="export-dialog-title">Export reading state</h2>
     <p>JSON is the restore format: progress, bookmarks, highlights, notes, metadata edits, and reader settings for the whole library. Book files are not included, so keep your originals.</p>
     <p>Markdown is the readable copy: title, author, chapter, quote, note, and progress for each annotation.</p>
     <div class="dialog-actions">
@@ -396,9 +396,9 @@
   </form>
 </dialog>
 
-<dialog id="merge-dialog">
+<dialog id="merge-dialog" aria-labelledby="merge-dialog-title">
   <form method="dialog" class="dialog-card">
-    <h2>State import report</h2>
+    <h2 id="merge-dialog-title">State import report</h2>
     <div id="merge-report"></div>
     <div class="dialog-actions"><button value="close">Close</button></div>
   </form>
@@ -413,10 +413,10 @@
 </div>
 
 <footer class="site-footer">
-  <span>Local-First Ebook Reader v0.3.0. EPUB, PDF, and CBZ, with portable notes and reading state. On Android, share a book file to the installed app to import it; desktop Chromium can open book files with the installed app.</span>
+  <span>Local-First Ebook Reader v0.4.0. EPUB, PDF, and CBZ, with portable notes and reading state. On Android, share a book file to the installed app to import it; desktop Chromium can open book files with the installed app.</span>
   <a href="https://github.com/enonymous1/local-first-ebook-reader" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
 </footer>
 
-<script type="module" src="js/app.js?v=0.3.0"></script>
+<script type="module" src="js/app.js?v=0.4.0"></script>
 </body>
 </html>

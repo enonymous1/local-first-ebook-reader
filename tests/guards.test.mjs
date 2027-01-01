@@ -27,14 +27,14 @@ test('no em dashes anywhere in shipped text', () => {
 test('every shipped JS/CSS asset reference carries the version query', () => {
   const html = read('index.html');
   for (const match of html.matchAll(/(?:src|href)="((?:js|css|icons)\/[^"]+)"/g)) {
-    assert.match(match[1], /\?v=0\.3\.0$/, `unversioned asset in index.html: ${match[1]}`);
+    assert.match(match[1], /\?v=0\.4\.0$/, `unversioned asset in index.html: ${match[1]}`);
   }
   const app = read('js/app.js');
   for (const match of app.matchAll(/from '(\.\/[^']+)'/g)) {
-    assert.match(match[1], /\?v=0\.3\.0$/, `unversioned import in app.js: ${match[1]}`);
+    assert.match(match[1], /\?v=0\.4\.0$/, `unversioned import in app.js: ${match[1]}`);
   }
   const sw = read('sw.js');
-  assert.match(sw, /const VERSION = '0\.3\.0'/);
+  assert.match(sw, /const VERSION = '0\.4\.0'/);
   for (const asset of ['css/app.css', 'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js', 'js/db.js', 'js/theme.js', 'js/platform.js']) {
     assert.ok(sw.includes(asset), `service worker shell misses ${asset}`);
   }
@@ -86,9 +86,9 @@ test('manifest is installable shaped and honest about scope', () => {
 
 test('version agrees across package, model, and service worker', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.version, '0.3.0');
-  assert.match(read('js/model.js'), /APP_VERSION = '0\.3\.0'/);
-  assert.match(read('index.html'), /v0\.3\.0/);
+  assert.equal(pkg.version, '0.4.0');
+  assert.match(read('js/model.js'), /APP_VERSION = '0\.4\.0'/);
+  assert.match(read('index.html'), /v0\.4\.0/);
 });
 
 test('v0.1.1 polish guards: focus rings, touch targets, immersive reader', () => {
@@ -128,7 +128,7 @@ test('v0.2 guards: PDF.js vendored, CSP documented, panel and state UI present',
   assert.match(html, /id="shortcuts-dialog"/);
   const pdf = read('js/pdf.js');
   assert.match(pdf, /vendor\/pdfjs-6\.5\.438/);
-  assert.match(pdf, /pdf\.worker\.min\.mjs\?v=0\.3\.0/);
+  assert.match(pdf, /pdf\.worker\.min\.mjs\?v=0\.4\.0/);
   assert.match(pdf, /enableXfa: false/);
   assert.match(pdf, /isEvalSupported: false/);
   const manifest = JSON.parse(read('vendor/pdfjs-6.5.438/assets.json'));
@@ -177,11 +177,32 @@ test('workflows: CI gate and split Pages deploy, pinned actions', () => {
   assert.match(pages, /pages: write/);
   assert.match(pages, /id-token: write/);
   assert.match(pages, /group: pages/);
-  assert.match(pages, /path: \./);
+  assert.match(pages, /path: _site/);
+  for (const excluded of ['tests/', 'docs/', '.github/', 'package.json']) {
+    assert.ok(pages.includes(`--exclude '${excluded}'`) || pages.includes(`--exclude '${excluded}'`), `pages staging must exclude ${excluded}`);
+  }
   for (const text of [ci, pages]) {
     for (const match of text.matchAll(/uses: (\S+)/g)) {
       assert.match(match[1], /^actions\/[a-z-]+@v[0-9]+$/, `unpinned or non-actions-org action: ${match[1]}`);
     }
     assert.doesNotMatch(text, /npm (run build|ci|install)/, 'no build step, no dependency install');
+  }
+});
+
+test('v0.4 guards: shell budget, dialog labels, changelog', () => {
+  const shellFiles = ['index.html', 'css/app.css', 'sw.js', 'manifest.webmanifest',
+    'js/app.js', 'js/model.js', 'js/epub.js', 'js/formats.js', 'js/pdf.js',
+    'js/db.js', 'js/theme.js', 'js/platform.js'];
+  const total = shellFiles.reduce(
+    (sum, rel) => sum + readFileSync(join(root, rel)).length, 0);
+  assert.ok(total < 240 * 1024, `first-party shell ${total} bytes over 240 KB budget`);
+  const html = read('index.html');
+  for (const match of html.matchAll(/<dialog id="([^"]+)"([^>]*)>/g)) {
+    assert.match(match[2], /aria-labelledby="[^"]+"/, `dialog ${match[1]} unlabelled`);
+  }
+  assert.match(html, /id="page-scroll"[^>]*tabindex="0"/);
+  const changelog = read('CHANGELOG.md');
+  for (const version of ['v0.1.0', 'v0.1.1', 'v0.2.0', 'v0.3.0', 'v0.4.0']) {
+    assert.ok(changelog.includes(`## ${version}`), `changelog missing ${version}`);
   }
 });

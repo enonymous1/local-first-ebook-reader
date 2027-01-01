@@ -7,10 +7,10 @@ let pdfjsPromise = null;
 
 export async function loadPdfJs() {
   if (!pdfjsPromise) {
-    pdfjsPromise = import(new URL('lib/pdf.min.mjs?v=0.3.0', VENDOR_BASE).href)
+    pdfjsPromise = import(new URL('lib/pdf.min.mjs?v=0.4.0', VENDOR_BASE).href)
       .then((pdfjs) => {
         pdfjs.GlobalWorkerOptions.workerSrc =
-          new URL('lib/pdf.worker.min.mjs?v=0.3.0', VENDOR_BASE).href;
+          new URL('lib/pdf.worker.min.mjs?v=0.4.0', VENDOR_BASE).href;
         return pdfjs;
       });
   }
@@ -86,7 +86,7 @@ export class PdfBook {
       pdf = await loadingTask.promise;
     } catch (error) {
       if (error?.name === 'PasswordException') {
-        throw new Error('This PDF is password protected or DRM locked and cannot be opened here.');
+        throw new Error('This PDF is password protected or DRM locked. This reader handles DRM-free files only, so the book was not imported.');
       }
       throw new Error(`PDF.js could not open this PDF (${error?.message || error}).`);
     }

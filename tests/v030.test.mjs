@@ -48,7 +48,7 @@ test('service worker intercepts share POST and stashes to inbox, not cache', () 
   assert.match(sw, /objectStore\('inbox'\)/);
   assert.match(sw, /Response\.redirect/);
   assert.match(sw, /GET_VERSION/);
-  assert.match(sw, /const VERSION = '0\.3\.0'/);
+  assert.match(sw, /const VERSION = '0\.4\.0'/);
 });
 
 test('share target path and file extraction', () => {

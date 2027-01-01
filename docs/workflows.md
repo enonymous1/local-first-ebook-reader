@@ -1,7 +1,8 @@
 # Workflows
 
-Two GitHub Actions workflows. There is no build step: the repo root is
-the site, and Pages publishes it as-is.
+Two GitHub Actions workflows. There is no build step: Pages publishes
+the shipped files as-is, staged to leave tests, fixtures, docs, and repo
+plumbing out of the artifact.
 
 ## CI (`.github/workflows/ci.yml`)
 
@@ -16,7 +17,10 @@ jobs so a failing gate blocks the deploy and a transient deploy failure
 can be re-run on its own:
 
 - Validate: the same gate as CI.
-- Deploy: uploads the repo root as the Pages artifact and deploys it.
+- Deploy: stages the site with rsync (excluding `.git/`, `.github/`,
+  `tests/`, `docs/`, `node_modules/`, and `package.json`), uploads the
+  staged folder as the Pages artifact, and deploys it. Staging is
+  packaging, not a build step; shipped files are copied byte for byte.
   Carries the `pages: write` and `id-token: write` permissions and the
   `github-pages` environment. Concurrency group `pages` allows one
   deploy at a time and never cancels one in flight.
@@ -35,5 +39,5 @@ were verified against each repo's latest release on 2027-01-01.
 | `actions/checkout@v7` | GitHub, https://github.com/actions/checkout | Check out the repo in every job. |
 | `actions/setup-node@v7` | GitHub, https://github.com/actions/setup-node | Install Node 24 for the gate. |
 | `actions/configure-pages@v6` | GitHub, https://github.com/actions/configure-pages | Read the Pages site configuration before upload. |
-| `actions/upload-pages-artifact@v5` | GitHub, https://github.com/actions/upload-pages-artifact | Package the repo root as the Pages artifact. |
+| `actions/upload-pages-artifact@v5` | GitHub, https://github.com/actions/upload-pages-artifact | Package the staged site folder as the Pages artifact. |
 | `actions/deploy-pages@v5` | GitHub, https://github.com/actions/deploy-pages | Deploy the artifact to GitHub Pages. |

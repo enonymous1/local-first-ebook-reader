@@ -2,8 +2,9 @@
 
 Delta notes for this repo. Justin pushes and deploys; deliver a push zip
 plus delivery note. The GitHub repo is public. Pages deploys from the
-Deploy workflow (validate gate, then publish repo root as-is, no build
-step) once Justin enables Settings, Pages, Source: GitHub Actions. See
+Deploy workflow (validate gate, then stage shipped files excluding
+tests, fixtures, docs, and repo plumbing, no build step). Live at
+https://enonymous1.github.io/local-first-ebook-reader/ since v0.2.0. See
 docs/workflows.md. All asset paths stay relative so the site works under
 the /local-first-ebook-reader/ subpath; guard tests enforce this.
 
@@ -65,12 +66,25 @@ the /local-first-ebook-reader/ subpath; guard tests enforce this.
 - Reader settings are per book over a global default; invalid fields fall
   back cleanly. Sepia is a reader page theme only; the app theme stays
   Light/Dark/Auto.
-- Honest scope in copy: v0.3 reads DRM-free EPUB, PDF, and CBZ. Scanned
+- Hostile corpus: tests/fixtures/hostile/ holds 21 generated fixtures
+  (make-hostile.mjs regenerates deterministically). Every fixture has a
+  test in tests/hostile.test.mjs. Archive limits live in ARCHIVE_LIMITS
+  in js/epub.js and are enforced on declared and actual bytes. DRM
+  encryption.xml over content is refused with DRM_EPUB_MESSAGE; font
+  obfuscation is not DRM and must keep opening. Do not weaken the
+  sanitizer, archive limits, or CSP to make a hostile fixture pass.
+- Accessibility: axe-core zero violations is the bar (library, reader,
+  panels, dialogs, light and dark). Dialogs carry aria-labelledby,
+  scrollable regions are focusable, cover button names come from visible
+  text. Shell budget: first-party HTML/CSS/JS/SW/manifest under 240 KB,
+  guard-tested; vendored PDF.js excluded.
+- Honest scope in copy: v0.4 reads DRM-free EPUB, PDF, and CBZ. Scanned
   PDF pages with no text layer disable search, selection, and highlight
   with a visible label. Share target, file handlers, and directory
   handles are implemented and headless-verified; do not claim real-device
   share sheet, Open-with registration, directory permission persistence,
   screen-off TTS, or Safari/Firefox parity until device-verified.
-- Milestones: v0.3 share target, file handlers, directory handles,
-  duplicate and repair UI. v0.4 hardening. One combined commit per
-  milestone.
+- Milestones: MVP spec complete at v0.4.0 (v0.1 library/EPUB, v0.1.1
+  polish, v0.2 PDF/CBZ/search/annotations/state, v0.3 platform
+  integration, v0.4 hardening). Sync and OPDS are post-MVP, spec first,
+  Justin picks. One combined commit per milestone.

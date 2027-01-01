@@ -28,19 +28,19 @@ import {
   mergeImportedState,
   findQuoteAnchor,
   annotationNeedsRepair,
-} from './model.js?v=0.3.0';
+} from './model.js?v=0.4.0';
 import {
   planDirectoryImport,
   sourceFolderFor,
   groupBooksByFolder,
   filesFromLaunchParams,
   shouldOfferUpdate,
-} from './platform.js?v=0.3.0';
-import { EpubBook } from './epub.js?v=0.3.0';
-import { CbzBook } from './formats.js?v=0.3.0';
-import { PdfBook } from './pdf.js?v=0.3.0';
-import { records, byteStore, storageHealth, requestPersistence } from './db.js?v=0.3.0';
-import { storedMode, applyTheme, setMode, watchSystemTheme } from './theme.js?v=0.3.0';
+} from './platform.js?v=0.4.0';
+import { EpubBook } from './epub.js?v=0.4.0';
+import { CbzBook } from './formats.js?v=0.4.0';
+import { PdfBook } from './pdf.js?v=0.4.0';
+import { records, byteStore, storageHealth, requestPersistence } from './db.js?v=0.4.0';
+import { storedMode, applyTheme, setMode, watchSystemTheme } from './theme.js?v=0.4.0';
 
 const $ = (id) => document.getElementById(id);
 const nowIso = () => new Date().toISOString();
@@ -221,9 +221,9 @@ async function bookCard(record, compact = false) {
   const coverButton = document.createElement('button');
   coverButton.type = 'button';
   coverButton.className = 'book-cover';
-  coverButton.setAttribute('aria-label', `Open ${meta.title}`);
   const coverBytes = record.hasCover ? await byteStore.get(`covers/${record.sha256}`) : null;
   if (coverBytes) {
+    coverButton.setAttribute('aria-label', `Open ${meta.title}`);
     const url = URL.createObjectURL(
       new Blob([coverBytes], { type: record.coverMediaType || 'image/jpeg' }));
     coverUrls.push(url);
@@ -233,6 +233,13 @@ async function bookCard(record, compact = false) {
     coverButton.append(img);
   } else {
     const spec = placeholderCover(meta.title, meta.authorSource === 'unknown' ? '' : meta.author);
+    // No aria-label here: the accessible name comes from the visible
+    // placeholder text with a visually hidden "Open" prefix, so name and
+    // visible text agree (axe label-content-name-mismatch).
+    const openPrefix = document.createElement('span');
+    openPrefix.className = 'sr-only';
+    openPrefix.textContent = 'Open ';
+    coverButton.append(openPrefix);
     const fallback = document.createElement('span');
     fallback.className = 'cover-placeholder';
     fallback.style.background =
