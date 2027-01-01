@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-theme-mode="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local-First Ebook Reader</title>
+<meta name="description" content="Read your own DRM-free EPUB files in the browser. No account, no upload, no analytics. Books and reading state stay in browser storage on your device.">
+<meta name="theme-color" content="#faf6ee">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: about:; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'; worker-src 'self'">
+<link rel="manifest" href="manifest.webmanifest?v=0.1.0">
+<link rel="icon" href="icons/icon-192.png?v=0.1.0" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png?v=0.1.0">
+<link rel="stylesheet" href="css/app.css?v=0.1.0">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div>
+      <h1>Local-First Ebook Reader</h1>
+      <p class="tagline">Your EPUB files, read in the browser. No account, no upload.</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <button id="storage-button" class="ghost-button" type="button">Storage</button>
+    <div class="theme-picker">
+      <button id="theme-button" class="icon-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Theme: Auto"></button>
+      <div id="theme-menu" class="theme-menu" role="menu" hidden></div>
+    </div>
+  </div>
+</header>
+
+<div id="update-banner" class="update-banner" hidden>
+  <span>A new version of the reader is ready.</span>
+  <button id="update-button" type="button">Update now</button>
+  <button id="update-dismiss" type="button" class="ghost-button">Later</button>
+</div>
+
+<main id="library-view">
+  <section class="toolbar" aria-label="Library tools">
+    <label class="import-button">
+      Import EPUB files
+      <input id="file-input" type="file" accept=".epub,application/epub+zip,.pdf,.cbz" multiple hidden>
+    </label>
+    <input id="search-input" type="search" placeholder="Filter by title or author" aria-label="Filter by title or author">
+    <div class="view-toggle" role="group" aria-label="Library layout">
+      <button id="grid-button" type="button" aria-pressed="true">Grid</button>
+      <button id="list-button" type="button" aria-pressed="false">List</button>
+    </div>
+  </section>
+
+  <div id="drop-zone" class="drop-zone">
+    <p><strong>Drop EPUB files here</strong> or use Import. Files are copied into browser storage on this device, identified by content hash, so renaming a file never loses your place. PDF and CBZ support arrives in v0.2.</p>
+  </div>
+
+  <p id="import-report" class="import-report" role="status" aria-live="polite"></p>
+
+  <section id="empty-state" class="empty-state" hidden>
+    <h2>No books yet</h2>
+    <p>Import a DRM-free EPUB to start. The file is copied into this browser's storage, nothing is uploaded, and clearing site data will remove it, so keep your originals.</p>
+  </section>
+
+  <section id="book-grid" class="book-grid" aria-label="Books"></section>
+</main>
+
+<main id="reader-view" hidden>
+  <div class="reader-bar">
+    <button id="reader-back" type="button" class="ghost-button">Library</button>
+    <div class="reader-title">
+      <strong id="reader-book-title"></strong>
+      <span id="reader-position"></span>
+    </div>
+    <div class="reader-tools">
+      <button id="toc-button" type="button" class="ghost-button">Contents</button>
+      <button id="font-down" type="button" class="ghost-button" aria-label="Smaller text">A-</button>
+      <button id="font-up" type="button" class="ghost-button" aria-label="Larger text">A+</button>
+    </div>
+  </div>
+  <div class="reader-stage">
+    <nav id="toc-panel" class="toc-panel" aria-label="Table of contents" hidden></nav>
+    <iframe id="reader-frame" title="Book content" sandbox="allow-same-origin"></iframe>
+    <button id="page-prev" class="page-zone page-prev" type="button" aria-label="Previous page"></button>
+    <button id="page-next" class="page-zone page-next" type="button" aria-label="Next page"></button>
+  </div>
+  <div class="reader-footer">
+    <button id="footer-prev" type="button">Previous</button>
+    <span id="reader-progress-label"></span>
+    <button id="footer-next" type="button">Next</button>
+  </div>
+</main>
+
+<dialog id="storage-dialog">
+  <form method="dialog" class="dialog-card">
+    <h2>Storage health</h2>
+    <div id="storage-body"></div>
+    <div class="dialog-actions">
+      <button id="persist-button" type="button">Request persistent storage</button>
+      <button value="close">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="book-dialog">
+  <form method="dialog" class="dialog-card" id="book-form">
+    <h2 id="book-dialog-title">Book details</h2>
+    <div id="book-dialog-body"></div>
+    <label>Title (your edit wins, imports never overwrite it)
+      <input id="edit-title" type="text" autocomplete="off">
+    </label>
+    <label>Author
+      <input id="edit-author" type="text" autocomplete="off">
+    </label>
+    <label>Series
+      <input id="edit-series" type="text" autocomplete="off">
+    </label>
+    <div class="dialog-actions">
+      <button id="book-save" type="button">Save edits</button>
+      <button id="book-remove" type="button" class="danger-button">Remove book</button>
+      <button value="close">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="remove-dialog">
+  <form method="dialog" class="dialog-card">
+    <h2>Remove this book?</h2>
+    <p id="remove-text"></p>
+    <label class="check-row">
+      <input id="keep-state" type="checkbox" checked>
+      Keep reading state (progress and your metadata edits), so reimporting the same file restores them
+    </label>
+    <div class="dialog-actions">
+      <button id="remove-confirm" type="button" class="danger-button">Remove</button>
+      <button value="close">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<footer class="site-footer">
+  <span>Local-First Ebook Reader v0.1.0. EPUB only in this version; PDF and CBZ land in v0.2.</span>
+  <a href="https://github.com/enonymous1/local-first-ebook-reader" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
+</footer>
+
+<script type="module" src="js/app.js?v=0.1.0"></script>
+</body>
+</html>
